@@ -8,7 +8,7 @@
     "node": ">=18.17"
   },
   "scripts": {
-    "start": "node server.js",
+    "start": "node init && node server.js",
     "test": "node --test test/*.test.js",
     "yaml": "node scripts/gen-yaml.js",
     "smoke": "node scripts/smoke.js"

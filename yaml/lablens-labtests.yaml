@@ -5,11 +5,14 @@ slug: lablens-labtests
 protocol: generic
 name: "LabLens LabRef (LOINC lab tests + SI units)"
 description: "Clinical laboratory test intelligence built by a medical laboratory technologist: maps a test name to its LOINC code (confirmed against NLM), specimen, collection tube and order of draw, and converts results between conventional and SI units in code (glucose, HbA1c NGSP<->IFCC, creatinine, urea/BUN, lipids, bilirubin, enzymes, electrolytes and more). Data sources: LOINC via NLM Clinical Table Search Service; Curated MLT reference table (conversion factors, tubes, CLSI GP41 order of draw). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "question must be at most 4000 characters"

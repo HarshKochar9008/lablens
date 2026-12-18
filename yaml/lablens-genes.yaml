@@ -5,11 +5,14 @@ slug: lablens-genes
 protocol: generic
 name: "LabLens GeneID (NCBI + Ensembl + UniProt)"
 description: "Gene and protein identity binding: for a gene symbol (human by default; mouse, rat, zebrafish, yeast, fly on request) returns NCBI Gene ID, Ensembl ID with assembly and coordinates, reviewed UniProtKB accession, protein name, curated function and annotated disease associations. Data sources: NCBI Gene E-utilities (US NLM); Ensembl REST (EMBL-EBI, Apache 2.0); UniProtKB REST (CC BY 4.0). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "question must be at most 4000 characters"
