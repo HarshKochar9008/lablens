@@ -5,11 +5,14 @@ slug: lablens-trials
 protocol: generic
 name: "LabLens TrialScope (ClinicalTrials.gov)"
 description: "Clinical trial registry intelligence from ClinicalTrials.gov API v2: finds registered studies for a condition, drug or NCT ID and reports NCT IDs, phase, overall status as of today, enrolment, countries, sponsor and primary outcomes, with registry links. Data sources: ClinicalTrials.gov API v2 (US NLM, public domain). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "question must be at most 4000 characters"

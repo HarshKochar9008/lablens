@@ -5,11 +5,14 @@ slug: lablens-recalls
 protocol: generic
 name: "LabLens RecallRadar (FDA recalls)"
 description: "FDA enforcement report (recall) intelligence for drugs, medical devices and food: recall number, class (I/II/III), status, reason, recalling firm, initiation and report dates, with the total count of matching recalls. Data sources: openFDA enforcement reports (FDA, public domain); RxNorm / RxNav (US NLM). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "question must be at most 4000 characters"

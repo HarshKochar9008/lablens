@@ -5,11 +5,14 @@ slug: lablens-rxnorm
 protocol: generic
 name: "LabLens RxCanon (RxNorm drug normaliser)"
 description: "Drug terminology normalisation with US NLM RxNorm: maps brand, generic or misspelt drug names to RxCUI concepts, active ingredients, brand names, marketed clinical drugs (strength + dose form) and dose forms. Data sources: RxNorm / RxNav REST API (US NLM). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "question must be at most 4000 characters"

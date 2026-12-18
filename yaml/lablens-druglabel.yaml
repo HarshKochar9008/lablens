@@ -5,11 +5,14 @@ slug: lablens-druglabel
 protocol: generic
 name: "LabLens LabelWatch (FDA drug labels)"
 description: "Official US prescription drug labelling (FDA SPL via openFDA): resolves the drug with RxNorm, then quotes the boxed warning, indications, contraindications, warnings, interactions or pregnancy sections verbatim with SPL version, effective date, labeler and DailyMed link. Data sources: openFDA drug label API (FDA, public domain); RxNorm / RxNav (US NLM). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "question must be at most 4000 characters"

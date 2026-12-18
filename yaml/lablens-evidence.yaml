@@ -5,11 +5,14 @@ slug: lablens-evidence
 protocol: generic
 name: "LabLens EvidenceHound (Europe PMC + Crossref)"
 description: "Clinical and academic literature search: Europe PMC (PubMed, PMC, preprints) with design filters for randomised trials, systematic reviews and guidelines, date filters and retraction flags; Crossref fallback for non-biomedical topics. Returns titles, DOIs, PMIDs and total matches. Data sources: Europe PMC REST API (EMBL-EBI); Crossref REST API (metadata CC0). Research information, not medical advice."
-base_url: https://YOUR-LABLENS-HOST.example.com
+base_url: https://lablens-51vx.onrender.com
 rate_limit_per_sec: 5
 cache_ttl_sec: 0
 circuit_threshold: 5
 circuit_cooldown_seconds: 30
+docs:
+  repository: https://github.com/HarshKochar9008/lablens
+  documentation: https://github.com/HarshKochar9008/lablens#readme
 limitations:
   - code: MAX_PARAM_LENGTH
     message: "query must be at most 4000 characters"
