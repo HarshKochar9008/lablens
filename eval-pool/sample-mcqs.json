@@ -1,0 +1,23 @@
+[
+  {
+    "question": "Which evacuated tube additive is used for a routine complete blood count (CBC)?",
+    "options": ["Sodium citrate (light blue)", "K2 EDTA (lavender)", "Lithium heparin (green)", "Sodium fluoride (grey)"],
+    "answer": 1,
+    "explanation": "EDTA chelates calcium to prevent clotting while preserving cell morphology and counts, which is why it is the standard anticoagulant for haematology counts.",
+    "reference": "EXAMPLE ITEM: replace with your own MCQ and textbook reference"
+  },
+  {
+    "question": "In the CLSI GP41 order of draw, which tube is collected immediately after blood culture bottles?",
+    "options": ["Lavender (EDTA)", "Grey (fluoride)", "Light blue (sodium citrate)", "Green (heparin)"],
+    "answer": "Light blue (sodium citrate)",
+    "explanation": "Citrate tubes come next so that clot activators, heparin or EDTA from later tubes cannot carry over and distort coagulation results.",
+    "reference": "EXAMPLE ITEM: replace with your own MCQ and textbook reference"
+  },
+  {
+    "question": "A plasma glucose of 126 mg/dL corresponds to approximately what value in mmol/L?",
+    "options": ["3.5 mmol/L", "7.0 mmol/L", "12.6 mmol/L", "22.7 mmol/L"],
+    "answer": 1,
+    "explanation": "Glucose in mmol/L is mg/dL divided by about 18 (molar mass 180 g/mol), so 126 / 18 = 7.0 mmol/L.",
+    "reference": "EXAMPLE ITEM: replace with your own MCQ and textbook reference"
+  }
+]
