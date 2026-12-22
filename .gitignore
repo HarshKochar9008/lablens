@@ -1,4 +1,4 @@
 node_modules/
+.env
 test/lablens.browser*.js
 eval-pool/out/
-config.bat
