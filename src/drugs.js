@@ -53,7 +53,7 @@ async function concept(rxcui, query, match, props) {
 
 // RxNav spelling suggestions, keeping the closest suggestion (so "metfromin" -> metformin, not merbromin).
 async function spelled(word) {
-  if (word.length < 5 || /\s/.test(word)) return null;
+  if (word.length < 6 || /\s/.test(word)) return null;
   const r = await tryJson(`${RX}/spellingsuggestions.json?` + qs({ name: word }));
   const list = (r && r.suggestionGroup && r.suggestionGroup.suggestionList && r.suggestionGroup.suggestionList.suggestion) || [];
   if (!list.length) return null;
@@ -65,20 +65,35 @@ async function spelled(word) {
  * Find the drug a question is about.
  * Returns { query, rxcui, name, tty, ingredients:[{rxcui,name}], match: 'normalized'|'spelling' } or null.
  */
-export async function resolveDrug(question, { allowSpelling = true } = {}) {
+// Everyday words that RxNorm also lists. They count as a drug only when the question is about drugs.
+const EVERYDAY = new Set(['water', 'ice', 'salt', 'sugar', 'alcohol', 'oxygen', 'air', 'gold', 'silver', 'iron', 'copper', 'honey', 'milk', 'egg', 'eggs', 'beef', 'pork',
+  'chicken', 'fish', 'coffee', 'tea', 'tobacco', 'garlic', 'ginger', 'cinnamon', 'lemon', 'orange', 'apple', 'banana', 'corn', 'wheat', 'rice', 'oat', 'oats', 'soy', 'peanut',
+  'almond', 'lettuce', 'tomato', 'potato', 'carrot', 'onion', 'mustard', 'pepper', 'vinegar', 'cotton', 'wool', 'silk', 'grass', 'dust', 'smoke', 'charcoal', 'carbon', 'helium',
+  'hydrogen', 'nitrogen', 'lead', 'mercury', 'zinc', 'dog', 'cat', 'horse', 'cattle', 'mouse', 'earth', 'sun', 'today', 'balance', 'relief', 'focus', 'pure', 'complete', 'react', 'today']);
+const DRUG_CUE = /\b(rx\s?cui|rxnorm|drugs?|medicines?|medications?|labels?|ingredients?|brand|generic|dos(e|es|age|ing)|tablets?|capsules?|prescri\w*|contraindicat\w*|indicat\w*|interact\w*|side effects?|boxed|supplements?)\b/i;
+// Allergen extracts and food "preparations" share names with ordinary foods.
+const NOT_A_MEDICINE = /\b(allergenic|extract|preparation|pollen|dander)\b/i;
+
+export async function resolveDrug(question, { allowSpelling = true, medicinesOnly = false } = {}) {
   // "What drug is RxCUI 6809?"
   const id = question.match(/\brx\s?cui\s*(?:code|number|id|is|:|#|=)?\s*(\d{2,8})\b/i);
   if (id) {
     const props = await properties(id[1]);
     if (props) return concept(id[1], `RxCUI ${id[1]}`, 'rxcui', props);
   }
-  const cands = candidatePhrases(question, { max: 10 }).filter(c => c.length >= 3);
+  // "Claritin D" is Claritin-D, a different product from Claritin.
+  question = question.replace(/\b(?!vitamin\b)([a-z]{4,}) D\b/gi, (all, name) => (/ D$/.test(all) ? `${name}-D` : all));
+  const cands = candidatePhrases(question, { max: 10 }).filter(c => c.length >= 3)
+    .filter(c => (!medicinesOnly && DRUG_CUE.test(question)) || !EVERYDAY.has(c.toLowerCase()));
   // Check candidates in parallel batches of 5, keep the first in priority order that resolves.
   for (let i = 0; i < cands.length; i += 5) {
     const batch = cands.slice(i, i + 5);
     const ids = await Promise.all(batch.map(rxcuiFor));
-    const k = ids.findIndex(Boolean);
-    if (k >= 0) return concept(ids[k], batch[k], 'normalized');
+    for (const [k, rxcui] of ids.entries()) {
+      if (!rxcui) continue;
+      const c = await concept(rxcui, batch[k], 'normalized');
+      if (!(medicinesOnly && [c.name, ...c.ingredients.map(x => x.name)].some(n => NOT_A_MEDICINE.test(n)))) return c;
+    }
   }
   if (!allowSpelling) return null;
   const singles = cands.filter(c => !/\s/.test(c)).slice(0, 5);

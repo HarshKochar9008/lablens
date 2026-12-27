@@ -17,22 +17,22 @@ const HUMAN = { taxid: 9606, ensembl: 'homo_sapiens', name: 'Homo sapiens' };
 
 const NOT_GENES = new Set(['DNA', 'RNA', 'MRNA', 'USA', 'FDA', 'WHO', 'NIH', 'NCBI', 'EMA', 'HIV', 'AIDS', 'COVID', 'COVID-19', 'SARS', 'GWAS', 'SNP',
   'ICD', 'LOINC', 'PCR', 'RT-PCR', 'CBC', 'ID', 'IDS', 'UK', 'EU', 'US', 'II', 'III', 'IV', 'AND', 'OR', 'THE', 'WHAT', 'GENE', 'HUMAN', 'MOUSE',
-  'PROTEIN', 'UNIPROT', 'ENSEMBL', 'HGNC', 'OMIM', 'NCT', 'RCT', 'BMI', 'HBA1C', 'MCQ', 'MLT', 'API']);
+  'PROTEIN', 'UNIPROT', 'ENSEMBL', 'HGNC', 'OMIM', 'NCT', 'RCT', 'BMI', 'HBA1C', 'B12', 'B6', 'H1N1', 'H5N1', 'CO2', 'COVID19', 'OMEGA3', 'MP3', 'MRI', 'ECG', 'EKG', 'ICU', 'CEO', 'NASA', 'NATO', 'GDP', 'MCQ', 'MLT', 'API']);
 
 // Ordinary words that sit next to "gene" ("the gene located", "cancer genes").
-const NEAR_GENE = new Set(['cancer', 'tumor', 'tumour', 'rat', 'mice', 'yeast', 'fly', 'family', 'therapy', 'encode', 'encodes', 'found', 'called', 'linked', 'causes',
+const NEAR_GENE = new Set(['point', 'missense', 'germline', 'somatic', 'common', 'rare', 'random', 'mouse', 'human', 'disease', 'cancer', 'tumor', 'tumour', 'rat', 'mice', 'yeast', 'fly', 'family', 'therapy', 'encode', 'encodes', 'found', 'called', 'linked', 'causes',
   'cause', 'mutate', 'map', 'maps', 'panel', 'pool', 'set', 'sets', 'editing', 'silent', 'target', 'single', 'blood', 'heart', 'brain', 'lies', 'sits', 'make', 'makes', 'work', 'works']);
 
 export function detectGeneSymbols(text) {
   const out = [];
   const ws = words(text);
-  const near = w => /^genes?$/i.test(w || '');
+  const near = w => /^(genes?|mutations?)$/i.test(w || '');
   for (const [i, w] of ws.entries()) {
     const u = w.toUpperCase();
     if (NOT_GENES.has(u)) continue;
     // Gene-symbol shaped: starts with a letter, 2-10 chars, and has a digit or is all caps.
     if (!/^[A-Za-z][A-Za-z0-9-]{1,9}$/.test(w)) continue;
-    const looksSymbol = /\d/.test(w) || (w === u && w.length >= 3) || (/^[a-z]{3,6}$/.test(w) && (near(ws[i - 1]) || near(ws[i + 1])) && keyTerms(w).length > 0 && !NEAR_GENE.has(w));
+    const looksSymbol = /\d/.test(w) || (w === u && w.length >= 3) || (/^[A-Za-z][a-z]{2,5}$/.test(w) && (near(ws[i - 1]) || near(ws[i + 1])) && keyTerms(w).length > 0 && !NEAR_GENE.has(w.toLowerCase()));
     if (looksSymbol && !out.some(o => o.toUpperCase() === u)) out.push(w);
   }
   return out;
@@ -83,13 +83,20 @@ async function uniprot(symbol, taxid) {
   };
 }
 
+const GENE_CUE = /\b(genes?|proteins?|chromosom\w*|ensembl|uniprot|ncbi|locus|encod\w*|mutat\w*|variants?|alleles?|express\w*|identifiers?|symbol|genom\w*|transcripts?|orthologs?|homologs?)\b/i;
+const ALSO_WORDS = new Set(['CAT', 'REST', 'SET', 'WAS', 'IMPACT', 'MICE', 'CAMP', 'ICE', 'MAX', 'BAD', 'LARGE', 'TANK', 'AIR', 'PIGS', 'FAT', 'MASS', 'SHE', 'HOT', 'CAN', 'STAR', 'PAGE', 'COPE', 'POLE', 'SPRING']);
+
 export async function answer(question) {
   const org = ORGS.find(o => o.re.test(question)) || HUMAN;
   const symbols = detectGeneSymbols(question);
   let hit = null;
+  const geneQuestion = GENE_CUE.test(question);
   for (const sym of symbols.slice(0, 4)) {
+    if (!geneQuestion && ALSO_WORDS.has(sym.toUpperCase())) continue;
     // NCBI first: it resolves aliases (HER2 -> ERBB2) that Ensembl does not accept.
     const n = await ncbi(sym, org.taxid);
+    // Outside a gene question, a lowercase token that only matches an alias is probably not a gene.
+    if (!geneQuestion && sym === sym.toLowerCase() && !/^p\d\d$/.test(sym) && !(n && n.symbol.toLowerCase() === sym)) continue;
     const official = n ? n.symbol : sym;
     const [e, u] = await Promise.all([ensembl(official, org.ensembl), uniprot(official, org.taxid)]);
     if (n || e || u) { hit = { sym, n, e, u }; break; }
