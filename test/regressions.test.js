@@ -430,3 +430,332 @@ test('icd10: "flu" is influenza, not fluke infection', async () => {
     [/icd10cm.*terms=flu/, [2, [], null, [['B66.9', 'Fluke infection, unspecified'], ['T50.0X5A', 'Adverse effect of fluid']]]]);
   assert.match((await ask('icd10', 'icd 10 for flu')).brief, /^J11\.1/);
 });
+
+// ===== Independent review, 27 Dec 2026: an uncertain match must fall back, not sound certain =====
+
+const lab = async q => (await ask('labtests', q));
+
+// --- recalls ---
+
+const rxOnly = map => [/rxcui\.json/, u => { const id = map[u.searchParams.get('name').toLowerCase()]; return { idGroup: id ? { rxnormId: [id] } : {} }; }];
+const props = (id, name, tty = 'IN') => [`/rxcui/${id}/properties.json`, { properties: { rxcui: id, name, tty } }];
+const hits = (n, over) => ({ meta: { results: { total: n } }, results: [recall(over)] });
+
+test('recalls: "romaine lettuce" is a food search, not lettuce allergenic extract', async () => {
+  mock(rxOnly({ lettuce: '899448' }), props('899448', 'lettuce allergenic extract'),
+    [/food\/enforcement.*lettuce/, hits(86, { recall_number: 'F-1-2026', product_description: 'Romaine lettuce' })]);
+  const out = await ask('recalls', 'Has romaine lettuce been recalled by the FDA?');
+  assert.equal(out.data.category, 'food');
+  assert.equal(out.data.total_matches, 86);
+});
+
+test('recalls: foods not on the word list are still found through the food search', async () => {
+  mock(rxOnly({ jackfruit: '1' }), props('1', 'jackfruit preparation'), [/food\/enforcement.*jackfruit/, hits(4)]);
+  const out = await ask('recalls', 'Has jackfruit been recalled?');
+  assert.equal(out.data.category, 'food');
+});
+
+test('recalls: ground beef finds food records and says meat is mostly a USDA matter', async () => {
+  mock(rxOnly({ beef: '892599' }), props('892599', 'beef allergenic extract'), [/food\/enforcement.*beef/, hits(3)]);
+  const out = await ask('recalls', 'Has ground beef been recalled?');
+  assert.equal(out.data.category, 'food');
+  assert.match(out.answer, /USDA/);
+});
+
+test('recalls: "eye drops" is not spelling-corrected into a drug', async () => {
+  mock(rxOnly({ dops: '9' }), props('9', 'droxidopa'), ['spellingsuggestions.json?name=drops', { suggestionGroup: { suggestionList: { suggestion: ['dops'] } } }],
+    [/drug\/enforcement.*"eye drops"/, hits(30)]);
+  const out = await ask('recalls', 'Recall of eye drops for contamination');
+  assert.equal(out.data.total_matches, 30);
+  assert.doesNotMatch(out.answer, /droxidopa/i);
+});
+
+test('recalls: a drug with no records under its name still gets the keyword search', async () => {
+  mock(rxOnly({ benzene: '1311295' }), props('1311295', 'benzene'), [/drug\/enforcement.*"sunscreen".*"benzene"/, hits(8)]);
+  const out = await ask('recalls', 'Any recent recalls of sunscreen for benzene?');
+  assert.equal(out.data.total_matches, 8);
+  assert.match(out.data.subject, /sunscreen/);
+});
+
+test('recalls: everyday words that RxNorm also lists are not treated as the drug', async () => {
+  mock(rxOnly({ water: '11295' }), props('11295', 'water'), [/drug\/enforcement.*"water"\)?$/, hits(900)], [/food\/enforcement.*"bottled water"/, hits(12)]);
+  const out = await ask('recalls', 'Has bottled water been recalled?');
+  assert.equal(out.data.total_matches, 12);
+});
+
+test('recalls: dropping words down to one unrelated word is not an answer', async () => {
+  mock([/enforcement.*"baby"/, u => (/stroller/.test(decodeURIComponent(u.search)) ? null : hits(500))]);
+  assert.notEqual((await ask('recalls', 'baby stroller recall')).coverage, 'specialist');
+});
+
+// --- lab tests ---
+
+test('labtests: near names of other analytes never map to a curated test', async () => {
+  mock(['loinc_items', [0, [], null, []]]);
+  for (const q of ['LOINC for creatine kinase', 'haptoglobin tube', 'lactase level', 'amylose LOINC', 'platelet function test tube', 'platelet aggregation tube',
+    'chlorine level', 'cholesteryl ester LOINC', 'lactate dehydrogenase LOINC', 'creatinine clearance LOINC', 'total iron binding capacity LOINC', 'ionized calcium LOINC',
+    'hemoglobin electrophoresis tube', 'glucose 6 phosphate dehydrogenase tube', 'glucose tolerance test LOINC', 'indirect bilirubin LOINC', 'non-HDL cholesterol LOINC', 'hemoglobin A2 LOINC', 'calcitonin tube', '1,25-dihydroxy vitamin D LOINC']) {
+    const out = await lab(q);
+    assert.equal(out.data.loinc, undefined, `${q} -> ${out.data.name}`);
+  }
+});
+
+test('labtests: known misspellings still work', async () => {
+  for (const [q, id] of [['creatinin tube', 'creatinine'], ['cholestrol LOINC', 'cholesterol'], ['hemoglobine LOINC', 'hemoglobin'], ['triglicerides tube', 'triglycerides'], ['platlet count tube', 'platelets']]) {
+    assert.equal((await lab(q)).data.test, id, q);
+  }
+});
+
+test('labtests: a cutoff in the same unit is not the target unit', async () => {
+  const out = await lab('Is a fasting glucose of 126 mg/dL above the 100 mg/dL cutoff? Give it in mmol/L.');
+  assert.equal(out.data.conversion.value, 6.99);
+  assert.match(out.answer, /100 mg\/dL = 5\.55 mmol\/L/);
+});
+
+test('labtests: with two values the one asked about is converted', async () => {
+  const out = await lab('HbA1c rose from 6.5% to 8% - what is 8% in IFCC?');
+  assert.equal(out.data.conversion.value, 63.9);
+  assert.match(out.data.conversion.from, /^8 %/);
+});
+
+test('labtests: each value belongs to the analyte next to it', async () => {
+  const out = await lab('glucose 126 mg/dL and creatinine 1.2 mg/dL in SI units');
+  assert.equal(out.data.test, 'glucose');
+  assert.equal(out.data.conversion.value, 6.99);
+  assert.match(out.answer, /Creatinine[^.]*1\.2 mg\/dL = 106 µmol\/L/);
+  assert.equal((await lab('Convert 5 mg/dL CRP to mg/L')).data.conversion.value, 50);
+});
+
+test('labtests: BUN and urea convert into each other', async () => {
+  const a = (await lab('Convert BUN 20 mg/dL to urea mg/dL')).data.conversion;
+  assert.equal(a.value, 42.8); assert.match(a.to, /urea/i);
+  const b = (await lab('urea 6 mmol/L to BUN in mg/dL')).data.conversion;
+  assert.equal(b.value, 16.8); assert.match(b.to, /mg\/dL.*urea nitrogen/i);
+  assert.equal((await conv('Convert BUN 20 mg/dL to mmol/L')).value, 7.14);
+  assert.equal((await conv('urea 42.8 mg/dL to BUN')).value, 20);
+});
+
+test('labtests: "urine" elsewhere in the question does not change the specimen', async () => {
+  const a = await lab('A patient with low urine output has serum creatinine 2.5 mg/dL. Convert to umol/L.');
+  assert.equal(a.data.conversion.value, 221);
+  assert.equal(a.data.loinc, '2160-0');
+  assert.equal((await conv('Convert glucose 7 mmol/L to mg/dL for a urine-negative patient')).value, 126);
+});
+
+test('labtests: a urine or CSF value is converted, with that specimen\'s codes', async () => {
+  mock(['loinc_items', [1, [], null, [['2342-4', 'Glucose [Mass/volume] in Cerebrospinal Fluid', 'Glucose']]]]);
+  const out = await lab('CSF glucose 40 mg/dL to mmol/L');
+  assert.equal(out.data.conversion.value, 2.22);
+  assert.equal(out.data.candidates[0].loinc, '2342-4');
+  assert.doesNotMatch(out.answer, /2345-7/);
+  const u = await lab('LOINC code for creatinine in a 24-hour urine');
+  assert.equal(u.data.loinc, undefined);
+});
+
+test('labtests: troponin T is not troponin I; plain "troponin" says which was assumed', async () => {
+  const t = await lab('Which tube is used for troponin T?');
+  assert.equal(t.data.loinc, '6598-7');
+  const plain = await lab('troponin tube');
+  assert.equal(plain.data.loinc, '10839-9');
+  assert.match(plain.answer, /does not say which troponin/i);
+});
+
+test('labtests: µIU/mL equals mIU/L for TSH', async () => {
+  assert.equal((await conv('TSH 4.5 uIU/mL to mIU/L')).value, 4.5);
+  assert.equal((await conv('TSH 4.5 µU/mL in mIU/L')).value, 4.5);
+});
+
+test('labtests: a mineral named outside a lab question is not a lab answer', async () => {
+  assert.notEqual((await lab('Who directed Iron Man?')).coverage, 'specialist');
+});
+
+// --- drug labels ---
+
+const lbl = (brand_name, generic_name, substance_name, more = {}) => ({
+  id: brand_name, set_id: brand_name, version: '1', effective_time: '20261201', warnings: [`Warnings text for ${brand_name}.`], indications_and_usage: ['Uses pain.'],
+  openfda: { brand_name: [brand_name], generic_name: [generic_name], substance_name, product_type: ['HUMAN OTC DRUG'], manufacturer_name: ['X'], route: ['ORAL'] }, ...more,
+});
+const brandMock = (id, brand, ingredientId, ingredient) => [rxOnly({ [brand.toLowerCase()]: id }), props(id, brand, 'BN'),
+  [`/rxcui/${id}/related.json`, { relatedGroup: { conceptGroup: [{ tty: 'IN', conceptProperties: [{ rxcui: ingredientId, name: ingredient, tty: 'IN' }] }] } }]];
+const lidocaine = lbl('Tylenol Precise', 'LIDOCAINE, MENTHOL', ['LIDOCAINE', 'MENTHOL']);
+
+test('druglabel: a brand label must contain the brand\'s ingredient, and only that one', async () => {
+  const combo = lbl('Tylenol PM Pack', 'ACETAMINOPHEN, DIPHENHYDRAMINE HYDROCHLORIDE', ['ACETAMINOPHEN', 'DIPHENHYDRAMINE HYDROCHLORIDE']);
+  const plain = lbl('TYLENOL EXTRA STRENGTH', 'ACETAMINOPHEN', ['ACETAMINOPHEN'], { pregnancy_or_breast_feeding: ['If pregnant or breast-feeding, ask a health professional before use.'] });
+  mock(...brandMock('202433', 'Tylenol', '161', 'acetaminophen'),
+    ['label.json', u => { const s = decodeURIComponent(u.search); return /PRESCRIPTION/.test(s) ? null : { meta: { results: { total: 3 } }, results: /acetaminophen/.test(s) ? [combo, plain] : [lidocaine, combo, plain] }; }]);
+  const out = await ask('druglabel', 'What are the warnings for Tylenol during pregnancy?');
+  assert.equal(out.data.label.brand, 'TYLENOL EXTRA STRENGTH');
+  assert.match(out.answer, /If pregnant or breast-feeding/);
+});
+
+test('druglabel: a boxed-warning question is answered even when the brand label has none', async () => {
+  const rx = lbl('Ibuprofen', 'IBUPROFEN', ['IBUPROFEN'], { boxed_warning: ['WARNING: CARDIOVASCULAR RISK.'] });
+  rx.openfda.product_type = ['HUMAN PRESCRIPTION DRUG'];
+  mock(...brandMock('153010', 'Advil', '5640', 'ibuprofen'),
+    ['label.json', u => { const s = decodeURIComponent(u.search); if (/brand_name/.test(s)) return /PRESCRIPTION/.test(s) ? null : { results: [lbl('Advil', 'IBUPROFEN', ['IBUPROFEN'])] }; return { results: [rx] }; }]);
+  const out = await ask('druglabel', 'Boxed warning for Advil?');
+  assert.match(out.answer, /Advil[^.]* has no boxed warning/);
+  assert.match(out.answer, /prescription[^.]*ibuprofen[\s\S]*CARDIOVASCULAR RISK/i);
+});
+
+test('druglabel: a boxed-warning question on a label without one says so', async () => {
+  mock(['label.json', { results: [lbl('Metformin', 'METFORMIN', ['METFORMIN'])] }]);
+  assert.match((await ask('druglabel', 'Is there a boxed warning for metformin?')).answer, /has no boxed warning/);
+});
+
+// --- ICD-10 ---
+
+const icdMock = (...rows) => [/icd10cm/, u => { const t = u.searchParams.get('terms'); const r = rows.filter(x => x[0].startsWith(t) || t.toLowerCase().split(' ').every(w => x[1].toLowerCase().includes(w))); return [r.length, [], null, r]; }];
+
+test('icd10: tuberculosis does not lead with exposure or one rare site', async () => {
+  mock(['conditions/v3', [2, [], null, [['Tuberculosis exposure', 'Tuberculosis (TB) exposure', 'Z20.1'], ['Tuberculosis - active', 'Tuberculosis - active', 'A15.9']]]],
+    icdMock(['A18.39', 'Retroperitoneal tuberculosis'], ['A15.9', 'Respiratory tuberculosis unspecified'], ['Z20.1', 'Contact with and (suspected) exposure to tuberculosis']));
+  assert.match((await ask('icd10', 'ICD-10 code for tuberculosis')).brief, /^A15\.9/);
+});
+
+test('icd10: breast cancer reaches C50, and family history of it reaches Z80.3', async () => {
+  mock(['conditions/v3', [2, [], null, [['Breast cancer', 'Breast cancer', ''], ['Intraductal carcinoma', 'Intraductal carcinoma', 'C80.1']]]],
+    icdMock(['C79.81', 'Secondary malignant neoplasm of breast'], ['C44.501', 'Unspecified malignant neoplasm of skin of breast'], ['Z80.3', 'Family history of malignant neoplasm of breast'],
+      ['C50.911', 'Malignant neoplasm of unspecified site of right female breast'], ['C50.919', 'Malignant neoplasm of unspecified site of unspecified female breast']));
+  const out = await ask('icd10', 'ICD-10 code for breast cancer');
+  assert.match(out.brief, /^C50\.919/);
+  assert.doesNotMatch(out.answer, /C80\.1/);
+  assert.match((await ask('icd10', 'code for family history of breast cancer')).brief, /^Z80\.3/);
+});
+
+test('icd10: "diabetes" means diabetes mellitus', async () => {
+  mock(['conditions/v3', [2, [], null, [['Diabetes mellitus', 'Diabetes mellitus (DM)', 'E11.9'], ['Diabetes insipidus', 'Diabetes insipidus', 'E23.2']]]],
+    icdMock(['E23.2', 'Diabetes insipidus'], ['E11.9', 'Type 2 diabetes mellitus without complications']));
+  assert.match((await ask('icd10', 'ICD-10 code for diabetes')).brief, /^E11\.9/);
+  assert.match((await ask('icd10', 'ICD-10 code for diabetes insipidus')).brief, /^E23\.2/);
+});
+
+test('icd10: an abbreviation in brackets is matched; a changed meaning falls back', async () => {
+  mock(['conditions/v3', u => (/heart attack$|^uti$/i.test(u.searchParams.get('terms')) ? [2, [], null, [['Urinary tract infection (UTI)', 'Urinary tract infection (UTI)', 'N39.0'], ['Myocardial infarction', 'Heart attack (myocardial infarction)', 'I21.9']]] : [0, [], null, []])],
+    icdMock(['N39.0', 'Urinary tract infection, site not specified'], ['I21.9', 'Acute myocardial infarction, unspecified']));
+  assert.match((await ask('icd10', 'code for UTI')).brief, /^N39\.0/);
+  assert.notEqual((await ask('icd10', 'heart attack history code')).coverage, 'specialist');
+});
+
+// --- countries, genes, fetch layer ---
+
+test('countries: regions and foods that contain a country name', () => {
+  const cases = { 'trials in New South Wales': ['Australia'], 'Latin America trials': [], 'trials in New Mexico': ['United States'], 'New England Journal trial': [],
+    'turkey allergy trials': [], 'Turkey allergy trials': [], 'trials in Turkey': ['Turkey'], 'Brazil nut allergy': [], 'South America trials': [], 'Northern Ireland trials': ['United Kingdom'], 'Wales trials': ['United Kingdom'], 'trials in America': ['United States'] };
+  for (const [q, want] of Object.entries(cases)) assert.deepEqual(text.detectCountries(q), want, q);
+});
+
+test('trials: only the words of the detected country are removed from the search', async () => {
+  const out = await ask('trials', 'turkey allergy diabetes trials in India');
+  assert.match(out.data.query.terms, /turkey/);
+});
+
+test('genes: an unknown symbol (Ensembl 400) is not an outage', async () => {
+  mock(['rest.ensembl.org', () => reply({ error: 'No valid lookup found' }, 400)]);
+  const out = await ask('genes', 'CFTR identifiers');
+  assert.doesNotMatch(out.answer, /could not be reached/);
+  assert.match(out.brief, /no Ensembl/);
+});
+
+test('genes: everyday words and lowercase tokens need a gene question', async () => {
+  mock(['esearch', { esearchresult: { idlist: ['1'] } }], ['esummary', { result: gene('1', 'CAT') }]);
+  assert.notEqual((await ask('genes', 'What is a CAT scan?')).coverage, 'specialist');
+  assert.notEqual((await ask('genes', 'Is vitamin b12 good for you?')).coverage, 'specialist');
+  assert.equal((await ask('genes', 'Which chromosome is the CAT gene on?')).coverage, 'specialist');
+});
+
+test('rxnorm: an everyday word is a drug only in a drug question', async () => {
+  mock(rxOnly({ water: '11295' }), props('11295', 'water'));
+  assert.notEqual((await ask('rxnorm', 'What is the boiling point of water?')).coverage, 'specialist');
+  assert.equal((await ask('rxnorm', 'What is the RxCUI for water?')).coverage, 'specialist');
+});
+
+// ===== Found by comparing 134 adversarial questions with origin/main =====
+
+test('recalls: a product the FDA does not cover is not matched to devices', async () => {
+  mock([/device\/enforcement/, hits(5)]);
+  assert.notEqual((await ask('recalls', 'Was the Tesla Model 3 recalled?')).coverage, 'specialist');
+});
+
+test('recalls: vague reason words do not narrow the search, compounds stay whole, a bare year filters', async () => {
+  mock([/enforcement/, hits(9)]);
+  assert.equal((await ask('recalls', 'Recall of eye drops for contamination')).data.subject, 'eye drops');
+  assert.equal((await ask('recalls', 'dog food recall')).data.subject, 'dog food');
+  await ask('recalls', 'infant formula recall 2022');
+  assert.ok(calls.some(c => /food\/enforcement.*"infant formula".*report_date:\[20220101 TO 20221231\]/.test(c)));
+});
+
+test('labtests: a value named twice is the one asked about', async () => {
+  const c = (await lab('HbA1c went from 9% down to 7%; IFCC value of 7%?')).data.conversion;
+  assert.equal(c.value, 53);
+});
+
+test('labtests: LOINC candidates put the plain serum activity code first for enzymes', async () => {
+  mock(['loinc_items', [2, [], null, [['50756-6', 'Creatine kinase [Interpretation] in Serum', 'Creatine kinase'], ['2157-6', 'Creatine kinase [Enzymatic activity/volume] in Serum or Plasma', 'Creatine kinase']]]]);
+  assert.equal((await lab('LOINC for creatine kinase')).data.candidates[0].loinc, '2157-6');
+});
+
+test('icd10: a history code does not lead for the condition itself', async () => {
+  mock(['conditions/v3', [0, [], null, []]], icdMock(['Z86.32', 'Personal history of gestational diabetes'], ['O24.419', 'Gestational diabetes mellitus in pregnancy, unspecified control']));
+  assert.match((await ask('icd10', 'gestational diabetes')).brief, /^O24\.419/);
+});
+
+test('genes: "Lep gene" and "kras mutation" are gene questions', async () => {
+  const { detectGeneSymbols } = await import('../src/miners/genes.js');
+  assert.deepEqual(detectGeneSymbols('mouse Lep gene'), ['Lep']);
+  assert.deepEqual(detectGeneSymbols('kras mutation'), ['kras']);
+  assert.deepEqual(detectGeneSymbols('what is a point mutation'), []);
+  assert.deepEqual(detectGeneSymbols('The gene for eye colour'), []);
+});
+
+test('labtests: "convert ALT" converts the ALT value', async () => {
+  const out = await lab('AST 40 U/L, ALT 60 U/L convert ALT to µkat/L');
+  assert.equal(out.data.test, 'alt');
+  assert.equal(out.data.conversion.value, 1);
+});
+
+test('labtests: 1,25-vitamin D and the urea breath test are other tests', async () => {
+  mock(['loinc_items', [0, [], null, []]]);
+  for (const q of ['vitamin d 1,25 LOINC', '1,25 vitamin D LOINC', 'urea breath test']) assert.equal((await lab(q)).data.loinc, undefined, q);
+});
+
+test('recalls: "Whole Foods" is a name and contact lenses are devices', async () => {
+  mock([/enforcement/, hits(9)]);
+  assert.equal((await ask('recalls', 'Whole Foods recall')).data.subject, 'Whole Foods');
+  assert.equal((await ask('recalls', 'contact lens recall')).data.category, 'device');
+});
+
+test('icd10: "with aura" does not lead with a "without aura" code', async () => {
+  const rows = [['G43.019', 'Migraine without aura, intractable, without status migrainosus'], ['G43.109', 'Migraine with aura, not intractable, without status migrainosus']];
+  mock(['conditions/v3', [0, [], null, []]], ['icd10cm', [2, [], null, rows]]);
+  assert.match((await ask('icd10', 'migraine with aura')).brief, /^G43\.109/);
+  assert.match((await ask('icd10', 'migraine without aura')).brief, /^G43\.019/);
+});
+
+test('icd10: fixed everyday names reach the official title', async () => {
+  mock(['conditions/v3', [0, [], null, []]], icdMock(['N20.0', 'Calculus of kidney'], ['J00', 'Acute nasopharyngitis [common cold]'], ['P80.0', 'Cold injury syndrome']));
+  assert.match((await ask('icd10', 'kidney stones code')).brief, /^N20\.0/);
+  assert.match((await ask('icd10', 'code for a cold')).brief, /^J00/);
+});
+
+test('icd10: "dog bite" matches "Bitten by dog", first encounter first', async () => {
+  mock(['conditions/v3', [0, [], null, []]], icdMock(['W54.0XXS', 'Bitten by dog, sequela'], ['W54.0XXA', 'Bitten by dog, initial encounter']));
+  assert.match((await ask('icd10', 'dog bite')).brief, /^W54\.0XXA/);
+});
+
+test('druglabel: a brand label without a substance list still wins over a biosimilar', async () => {
+  const humira = lbl('Humira', 'ADALIMUMAB', undefined); const other = lbl('AMJEVITA', 'ADALIMUMAB', ['ADALIMUMAB']);
+  mock(...brandMock('353484', 'Humira', '327361', 'adalimumab'), ['label.json', u => ({ results: [/brand_name/.test(decodeURIComponent(u.search)) ? humira : other] })]);
+  assert.equal((await ask('druglabel', 'Humira indications')).data.label.brand, 'Humira');
+});
+
+test('drugs: "Claritin D" is looked up as Claritin-D, not Claritin', async () => {
+  mock(rxOnly({ claritin: '1', 'claritin-d': '216076' }), props('216076', 'Claritin-D', 'BN'), props('1', 'Claritin', 'BN'));
+  assert.equal((await ask('rxnorm', 'Claritin D ingredients')).data.name, 'Claritin-D');
+});
+
+test('recalls: "baby powder" does not match milk powder for babies', async () => {
+  mock([/food\/enforcement.*"baby" AND .*"powder"/, hits(2)], [/food\/enforcement.*"baby".*"powder"/, hits(2)]);
+  assert.notEqual((await ask('recalls', 'baby powder recall')).coverage, 'specialist');
+});
