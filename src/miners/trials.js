@@ -104,7 +104,7 @@ export async function answer(question) {
   let phases = detectPhases(question);
   let statuses = detectStatuses(question);
   let countries = detectCountries(question);
-  const terms = keyTerms(question, { max: 6 }).filter(w => !countries.length || !isCountryWord(w));
+  const terms = keyTerms(question, { max: 6 }).filter(w => !isCountryWord(w, countries));
   const asksForTrials = /\b(trials?|stud(y|ies)|nct|recruit\w*|enrol\w*|phase|placebo|randomi[sz]ed|registry|registered)\b/i.test(question);
 
   // Progressive relaxation: drop the least specific term until the registry returns something.

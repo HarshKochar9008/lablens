@@ -64,7 +64,7 @@ export async function fetchJson(url, { timeoutMs = 12000, headers = {}, method =
     res = await send();
   }
   if (res.status === 404) { if (!noCache) cacheSet(key, null); return null; }
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status} from ${new URL(url).host}`), { status: res.status });
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch { throw new Error(`Non-JSON reply from ${new URL(url).host}`); }
@@ -80,7 +80,9 @@ export async function tryJson(url, opts) {
     lastFailure.delete(host);
     return data;
   } catch (e) {
-    lastFailure.set(host, Date.now());
+    // A 400 is an answer (Ensembl sends it for an unknown symbol), not an outage.
+    if (!e.status || RETRY_STATUS.has(e.status)) lastFailure.set(host, Date.now());
+    else lastFailure.delete(host);
     console.warn(JSON.stringify({ t: new Date().toISOString(), source: host, error: e.name === 'TimeoutError' ? 'timeout' : String(e.message).slice(0, 120) }));
     return null;
   }

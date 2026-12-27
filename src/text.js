@@ -129,8 +129,17 @@ const COUNTRY_ALIASES = { 'usa': 'United States', 'united states of america': 'U
   'uk': 'United Kingdom', 'great britain': 'United Kingdom', 'britain': 'United Kingdom', 'england': 'United Kingdom', 'scotland': 'United Kingdom',
   'wales': 'United Kingdom', 'uae': 'United Arab Emirates', 'south korea': 'Korea', 'republic of korea': 'Korea', 'czech republic': 'Czechia', 'turkiye': 'Turkey' };
 
+// Names that contain a country's name but are not that country.
+const NOT_THE_COUNTRY = [
+  [/\bnew south wales\b/gi, 'Australia'], [/\bnew mexico\b/gi, 'United States'], [/\bnorthern ireland\b/gi, 'United Kingdom'],
+  [/\b(latin|south|north|central) america\b/gi, ' '], [/\bnew england\b/gi, ' '], [/\bbrazil nuts?\b/gi, ' '],
+  [/\bturkey (?=allerg|meat|egg|breast|sandwich|products?|recall|burger|sausage)/gi, ' '],
+];
+
 export function detectCountries(text) {
-  const plain = (text || '').normalize('NFD').replace(/\p{M}/gu, '')
+  let plain = (text || '').normalize('NFD').replace(/\p{M}/gu, '');
+  for (const [re, to] of NOT_THE_COUNTRY) plain = plain.replace(re, to);
+  plain = plain
     .replace(/\bu\.\s?s\.\s?a\b/gi, 'USA').replace(/\bu\.\s?s\b/gi, 'US').replace(/\bu\.\s?k\b/gi, 'UK').replace(/\bu\.\s?a\.\s?e\b/gi, 'UAE');
   const t = ' ' + plain.toLowerCase().replace(/[^a-z]+/g, ' ') + ' ';
   const out = new Set();
@@ -141,8 +150,13 @@ export function detectCountries(text) {
   return [...out];
 }
 
-const COUNTRY_WORDS = new Set([...COUNTRIES, ...Object.keys(COUNTRY_ALIASES)].flatMap(c => c.toLowerCase().split(' ')).concat('us', 'u.s', 'u.k', 'u.s.a', 'u.a.e'));
-export function isCountryWord(w) { return COUNTRY_WORDS.has(w.toLowerCase()); }
+// Words that name one of the detected countries, so they are not searched for as terms too.
+const EXTRA_WORDS = { 'United States': ['us', 'u.s', 'u.s.a', 'new', 'mexico'], 'United Kingdom': ['u.k', 'northern', 'ireland'], 'United Arab Emirates': ['u.a.e'], Australia: ['new', 'south', 'wales'] };
+export function isCountryWord(w, countries) {
+  const lw = w.toLowerCase();
+  return countries.some(c => c.toLowerCase().split(' ').includes(lw) || (EXTRA_WORDS[c] || []).includes(lw) ||
+    Object.entries(COUNTRY_ALIASES).some(([a, to]) => to === c && a.split(' ').includes(lw)));
+}
 
 export function clip(s, n) {
   s = (s || '').replace(/\s+/g, ' ').trim();
