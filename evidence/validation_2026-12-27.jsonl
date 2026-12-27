@@ -1,0 +1,16 @@
+{"registration_id":6468,"slug":"lablens-labtests","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":5,"reason":"passed 5 of 5 graded questions; needed 3","decided_at":"2026-12-18T10:03:39Z","attempts":1,"routable":true}]}
+
+{"registration_id":6470,"slug":"lablens-druglabel","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":4,"reason":"passed 4 of 5 graded questions; needed 3","decided_at":"2026-12-18T10:05:43Z","attempts":1,"routable":true}]}
+
+{"registration_id":6471,"slug":"lablens-evidence","activation_status":"active","mode":"enforce","intents":[{"intent_id":"ACADEMIC_SEARCH_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":3,"reason":"passed 3 of 5 graded questions; needed 3","decided_at":"2026-12-18T12:46:27Z","attempts":1,"routable":true}]}
+
+{"registration_id":6472,"slug":"lablens-genes","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":5,"reason":"passed 5 of 5 graded questions; needed 3","decided_at":"2026-12-18T10:11:19Z","attempts":1,"routable":true}]}
+
+{"registration_id":6473,"slug":"lablens-icd10","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":4,"reason":"passed 4 of 5 graded questions; needed 3","decided_at":"2026-12-18T10:08:07Z","attempts":1,"routable":true}]}
+
+{"registration_id":6474,"slug":"lablens-recalls","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":4,"reason":"passed 4 of 5 graded questions; needed 3","decided_at":"2026-12-18T10:00:58Z","attempts":1,"routable":true}]}
+
+{"registration_id":6475,"slug":"lablens-rxnorm","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":4,"answered":4,"graded":4,"passed":4,"reason":"passed 4 of 4 graded questions; needed 3","decided_at":"2026-12-18T10:09:40Z","attempts":1,"routable":true}]}
+
+{"registration_id":6476,"slug":"lablens-trials","activation_status":"active","mode":"enforce","intents":[{"intent_id":"RESEARCH_QUERY_GENERAL","state":"approved","basis":"graded","asked":5,"answered":5,"graded":5,"passed":5,"reason":"passed 5 of 5 graded questions; needed 3","decided_at":"2026-12-18T10:39:16Z","attempts":1,"routable":true}]}
+
