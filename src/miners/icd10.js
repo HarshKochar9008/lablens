@@ -33,13 +33,22 @@ async function searchTitles(text) {
   return { total: r.total > r.rows.length && rows.length ? r.total : rows.length, rows };
 }
 
-// NLM's conditions table: consumer and clinical names, each with its ICD-10-CM code(s).
-async function layName(name, exactOnly) {
-  const r = await tryJson(CONDITIONS + '?' + qs({ terms: name, df: 'primary_name,consumer_name,icd10cm_codes', maxList: 5 }));
+// NLM's conditions table: consumer and clinical names, each with its ICD-10-CM code(s). Only the same name
+// counts, with or without its trailing bracket: "Tuberculosis (TB) exposure" is not "tuberculosis".
+async function layName(name) {
+  const r = await tryJson(CONDITIONS + '?' + qs({ terms: name, df: 'primary_name,consumer_name,icd10cm_codes', maxList: 20 }));
   const n = name.toLowerCase();
-  const rows = ((r && r[3]) || []).filter(x => x[2]);
-  const row = rows.find(x => [x[0], x[1]].some(v => exactOnly ? (v || '').toLowerCase() === n || (v || '').toLowerCase().startsWith(n + ' (') : (v || '').toLowerCase().startsWith(n))) || (exactOnly ? null : rows[0]);
+  const names = v => { const m = (v || '').toLowerCase().match(/^(.*?)(?:\s*\(([^()]*(?:\([^()]*\))?)\))?$/); return m ? [m[1], m[2]] : []; };
+  const row = ((r && r[3]) || []).find(x => x[2] && [x[0], x[1]].some(v => names(v).includes(n)));
   return row ? { name: row[0], codes: row[2].split(/,\s*/).slice(0, 5) } : null;
+}
+
+// ICD-10-CM titles say "malignant neoplasm of breast", never "breast cancer".
+function officialWords(terms) {
+  const t = terms.join(' ').toLowerCase().split(/\s+/);
+  if (!t.includes('cancer') && !t.includes('cancers')) return null;
+  const rest = t.filter(w => !/^cancers?$/.test(w));
+  return rest.length ? ['malignant', 'neoplasm', ...rest].join(' ') : null;
 }
 
 async function titles(codes) {
@@ -50,11 +59,36 @@ async function titles(codes) {
 
 // How many words a code title adds to what was asked; "unspecified"-type words add nothing.
 // Ranks J45.909 "Unspecified asthma, uncomplicated" above J45.998 "Other asthma" for "asthma".
-const NEUTRAL = new Set(['unspecified', 'uncomplicated', 'without', 'complication', 'complications', 'organism', 'mellitus', 'primary', 'disease', 'acute', 'and', 'of', 'the', 'or', 'site', 'type']);
+const NEUTRAL = new Set(['unspecified', 'uncomplicated', 'without', 'complication', 'complications', 'organism', 'mellitus', 'primary', 'disease', 'acute', 'and', 'of', 'the', 'or', 'site', 'type', 'female', 'male', 'right', 'left', 'as', 'by', 'initial', 'encounter', 'not', 'pure']);
 function extraWords(title, asked) {
   const has = new Set(asked.split(/[^a-z0-9]+/));
   return title.toLowerCase().split(/[^a-z0-9]+/).filter(w => w && !NEUTRAL.has(w) && !has.has(w)).length;
 }
+
+// "Personal history of X" or "exposure to X" is not X, unless the question said so.
+const OTHER_MEANING = /\b(history|exposure|screening|susceptibility|sequela|carrier|vaccination|secondary)\b/i;
+function changedMeaning(title, asked) {
+  const m = title.match(OTHER_MEANING);
+  return m && !asked.toLowerCase().includes(m[1].toLowerCase()) ? 1 : 0;
+}
+
+// Closest title first; among equals, the "unspecified" code, then the service's own order.
+function rank(rows, asked, question = '') {
+  // "with aura" must not lead to "without aura", nor the other way round.
+  const wants = [...question.toLowerCase().matchAll(/\b(with|without)\s+(\w{3,})/g)];
+  const opposite = title => (wants.some(([, w, x]) => new RegExp(`\\b${w === 'with' ? 'without' : 'with'} ${x}`, 'i').test(title)) ? 5 : 0);
+  return rows.map((x, i) => ({ x, i, s: extraWords(x.name, asked.toLowerCase()) + 3 * changedMeaning(x.name, asked) + opposite(x.name), u: (x.name.match(/unspecified/gi) || []).length }))
+    .sort((p, q) => p.s - q.s || q.u - p.u || p.i - q.i).map(o => o.x);
+}
+
+// Fixed everyday names whose code title uses other words. "Diabetes" alone means diabetes mellitus, not insipidus.
+const EVERYDAY_NAMES = {
+  diabetes: 'diabetes mellitus', cold: 'common cold', 'kidney stone': 'calculus of kidney', 'kidney stones': 'calculus of kidney', 'dog bite': 'bitten by dog', 'cat bite': 'bitten by cat',
+  'high cholesterol': 'pure hypercholesterolemia',
+};
+
+const NOISE = /^(billing|bill|billable|coding|coded|insurance|claims?|correct|right|appropriate|proper|assign|years?|year-old|old|boy|girl|man|men|woman|women|male|female|child|children|adults?|person|someone|medical|cm|10-cm|diagnosed|having|suffering|pain-free)$/i;
+const CHANGES_MEANING = /^(history|family|personal|screening|exposure|exposed|vaccin\w*|immuni[sz]ation|suspected|prevention|pregnan\w*|newborn|neonatal|congenital|secondary|metastatic|sequela\w*|encounter|follow-?up|aftercare|resolved|remission|status|risk|without|drug-?induced|gestational)$/i;
 
 export async function answer(question) {
   const code = detectIcdCode(question);
@@ -107,46 +141,59 @@ export async function answer(question) {
     });
   }
 
-  const terms = keyTerms(question, { max: 6 });
+  const terms = keyTerms(question, { max: 8 }).filter(w => !NOISE.test(w)).slice(0, 6);
   if (!terms.length) return generalAnswer(question, 'lablens-icd10', 'No condition or code was recognised in this question.');
-  let used = terms;
-  let res = await searchTitles(terms.join(' '));
+  const full = terms.join(' ');
+  let used = full;
   let via = null;
-  if (!res.rows.length) {
-    // Lay names ("heart attack") are not in the code titles; NLM's conditions table maps them.
-    for (let n = terms.length; n >= 1 && !via; n--) {
-      used = terms.slice(0, n);
-      via = await layName(used.join(' '), true) || (n > 1 ? await layName(used.join(' '), false) : null);
-    }
-    if (via) res = await titles(via.codes);
-  }
-  // Last resort: fewer words, but never a single word out of several ("heart" is not "heart attack").
-  for (let n = terms.length - 1; n >= 2 && !res.rows.length; n--) {
-    used = terms.slice(0, n);
-    res = await searchTitles(used.join(' '));
-  }
-  if (!res.rows.length) return generalAnswer(question, 'lablens-icd10', 'No ICD-10-CM code matched this question.', SOURCE);
-  const asked = (used.join(' ') + ' ' + (via ? via.name : '')).toLowerCase();
-  res.rows = res.rows.map((x, i) => ({ x, i, s: extraWords(x.name, asked) })).sort((p, q) => p.s - q.s || p.i - q.i).map(o => o.x).slice(0, 8);
-
-  // No title is just the condition asked about ("stroke" only finds rare syndromes): lead with NLM's own mapping.
-  if (!via && extraWords(res.rows[0].name, asked) > 0) {
-    via = await layName(used.join(' '), true);
+  const official0 = EVERYDAY_NAMES[full.toLowerCase()];
+  if (official0) used = official0;
+  let res = await searchTitles(used);
+  const exactTitle = () => res.rows.length > 0 && Math.min(...res.rows.map(x => extraWords(x.name, used.toLowerCase()))) === 0;
+  // No title is just this condition ("heart attack", "stroke"): use NLM's own mapping of the name.
+  if (!exactTitle() || used !== full) {
+    via = await layName(used);
     const listed = via ? await titles(via.codes) : { rows: [] };
     if (!listed.rows.length) via = null;
-    const added = listed.rows.filter(x => !res.rows.some(y => y.code === x.code));
-    res = { total: res.total + added.length, rows: [...listed.rows, ...res.rows.filter(y => !listed.rows.some(x => x.code === y.code))].slice(0, 8) };
+    else {
+      const rest = res.rows.filter(y => !listed.rows.some(x => x.code === y.code));
+      res = { total: listed.rows.length + Math.max(rest.length, res.total - (res.rows.length - rest.length)), rows: [...listed.rows, ...rank(rest, used, question)] };
+    }
   }
+  const official = officialWords(terms);
+  let asked = used;
+  if (!via && official) {
+    const x = await searchTitles(official);
+    if (x.rows.length) { res = x; asked = official; }
+  }
+  // Fewer words, but never one out of several, and not when a dropped word changes the meaning
+  // ("heart attack history" is not "heart attack").
+  for (let n = terms.length - 1; n >= 2 && !res.rows.length; n--) {
+    if (terms.slice(n).some(w => CHANGES_MEANING.test(w))) break;
+    used = asked = terms.slice(0, n).join(' ');
+    res = await searchTitles(used);
+    if (!res.rows.length) {
+      via = await layName(used);
+      if (via) res = await titles(via.codes);
+      if (!res.rows.length) via = null;
+    }
+  }
+  if (!res.rows.length) return generalAnswer(question, 'lablens-icd10', 'No ICD-10-CM code matched this question.', SOURCE);
+  const narrowed = full.toLowerCase().startsWith(used.toLowerCase()) && used.length < full.length;
+  res.rows = (via ? res.rows : rank(res.rows, asked, question)).slice(0, 8);
+  const inexact = !via && extraWords(res.rows[0].name, asked.toLowerCase()) > 0;
 
-  const text = (via ? `"${used.join(' ')}" is listed by NLM as ${via.name}. ` : '') + `For "${used.join(' ')}", the ICD-10-CM index returns ${res.total} matching code${res.total === 1 ? '' : 's'}. ` +
+  const text = (narrowed ? `No code matches all of "${full}"; these are for "${used}" only. ` : '') + (via ? `"${used}" is listed by NLM as ${via.name}. ` : '') +
+    (asked !== used ? `ICD-10-CM calls this "malignant neoplasm". ` : '') + (inexact ? 'No title is exactly this condition, so the first code is a candidate, not the answer. ' : '') + `For "${used}", the ICD-10-CM index returns ${res.total} matching code${res.total === 1 ? '' : 's'}. ` +
     `Top matches: ${res.rows.slice(0, 5).map((x, i) => `[${i + 1}] ${x.code} ${x.name}`).join('; ')}. ` +
     'The correct code depends on documented specificity (type, cause, laterality, episode); "unspecified" codes are for when the record lacks that detail. ICD-10-CM is the US modification of WHO ICD-10.';
   return finish({
     question, miner: 'lablens-icd10', answer: text, brief: `${res.rows[0].code}: ${res.rows[0].name}`,
     sources: [
-      { title: `NLM Clinical Tables ICD-10-CM search: ${used.join(' ')}`, url: `${API}?sf=code,name&df=code,name&terms=${encodeURIComponent(used.join(' '))}` },
+      { title: `NLM Clinical Tables ICD-10-CM search: ${used}`, url: `${API}?sf=code,name&df=code,name&terms=${encodeURIComponent(used)}` },
       { title: 'CDC NCHS: ICD-10-CM', url: 'https://www.cdc.gov/nchs/icd/icd-10-cm/index.html' },
     ],
-    data: { mode: 'condition_to_codes', query: used.join(' '), total_matches: res.total, listed_as: via ? via.name : null, codes: res.rows },
+    data: { mode: 'condition_to_codes', query: used, total_matches: res.total, listed_as: via ? via.name : null, codes: res.rows },
+    limitations: narrowed ? [`Search narrowed from "${full}" to "${used}".`] : [],
   });
 }
