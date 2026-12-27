@@ -39,8 +39,8 @@ export function editDistance(a, b) {
   return d[a.length][b.length];
 }
 
-async function concept(rxcui, query, match) {
-  const props = await properties(rxcui);
+async function concept(rxcui, query, match, props) {
+  props = props || await properties(rxcui);
   let ingredients = [];
   if (props && (props.tty === 'IN' || props.tty === 'PIN' || props.tty === 'MIN')) {
     ingredients = [{ rxcui, name: props.name }];
@@ -66,6 +66,12 @@ async function spelled(word) {
  * Returns { query, rxcui, name, tty, ingredients:[{rxcui,name}], match: 'normalized'|'spelling' } or null.
  */
 export async function resolveDrug(question, { allowSpelling = true } = {}) {
+  // "What drug is RxCUI 6809?"
+  const id = question.match(/\brx\s?cui\s*(?:code|number|id|is|:|#|=)?\s*(\d{2,8})\b/i);
+  if (id) {
+    const props = await properties(id[1]);
+    if (props) return concept(id[1], `RxCUI ${id[1]}`, 'rxcui', props);
+  }
   const cands = candidatePhrases(question, { max: 10 }).filter(c => c.length >= 3);
   // Check candidates in parallel batches of 5, keep the first in priority order that resolves.
   for (let i = 0; i < cands.length; i += 5) {

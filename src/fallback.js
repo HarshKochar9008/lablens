@@ -2,8 +2,8 @@
 // so an out-of-domain question still gets a sourced, honest answer instead of an error
 // (validation counts errors as unanswered).
 
-import { tryJson, qs } from './http.js';
-import { keyTerms, clip } from './text.js';
+import { tryJson, qs, sourceDown } from './http.js';
+import { keyTerms, clip, clipSentence } from './text.js';
 import { finish } from './compose.js';
 
 export async function wikipedia(question, limit = 2) {
@@ -12,12 +12,14 @@ export async function wikipedia(question, limit = 2) {
   const s = await tryJson('https://en.wikipedia.org/w/rest.php/v1/search/page?' + qs({ q: terms, limit }));
   const pages = (s && s.pages) || [];
   const out = [];
-  for (const p of pages.slice(0, limit)) {
-    const sum = await tryJson('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(p.key));
+  const top = pages.slice(0, limit);
+  const summaries = await Promise.all(top.map(p => tryJson('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(p.key))));
+  for (const [i, p] of top.entries()) {
+    const sum = summaries[i];
     if (sum && sum.extract) {
       out.push({
         title: sum.title,
-        extract: clip(sum.extract, 600),
+        extract: clipSentence(sum.extract, 600),
         url: (sum.content_urls && sum.content_urls.desktop && sum.content_urls.desktop.page) || ('https://en.wikipedia.org/wiki/' + encodeURIComponent(p.key)),
       });
     }
@@ -64,7 +66,14 @@ export async function crossref(query, rows = 5) {
   };
 }
 
-export async function generalAnswer(question, miner, note) {
+/**
+ * @param {string} question
+ * @param {string} miner
+ * @param {string} [note]  why the specialist source was not used
+ * @param {{host:string,name:string}} [source]  the specialist source; if its last call failed, the note says so instead
+ */
+export async function generalAnswer(question, miner, note, source) {
+  if (source && sourceDown(source.host)) note = `${source.name} could not be reached just now, so this is not a statement about what it holds`;
   const [wiki, pmc] = await Promise.all([
     wikipedia(question, 2),
     europePmc(keyTerms(question, { keepDomain: true, max: 6 }).join(' '), { pageSize: 3 }),
@@ -76,7 +85,7 @@ export async function generalAnswer(question, miner, note) {
   let answer;
   if (wiki.length) {
     answer = `${wiki[0].extract}`;
-    if (wiki[1]) answer += ` Related: ${clip(wiki[1].extract, 260)}`;
+    if (wiki[1]) answer += ` Related: ${clipSentence(wiki[1].extract, 260)}`;
     if (pmc.papers.length) answer += ` Europe PMC lists ${pmc.total.toLocaleString('en-US')} indexed publications on this topic; the most relevant is "${clip(pmc.papers[0].title, 140)}" (${pmc.papers[0].year || 'n.d.'}).`;
   } else if (pmc.papers.length) {
     answer = `Europe PMC lists ${pmc.total.toLocaleString('en-US')} publications matching this question. The most relevant include: ` +

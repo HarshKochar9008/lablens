@@ -1,13 +1,14 @@
 // LabelWatch: official US product labelling (FDA SPL via openFDA) quoted verbatim by section,
 // with label version, effective date, manufacturer and a DailyMed link.
 
-import { tryJson, qs, env } from '../http.js';
+import { tryJson, env, sourceDown } from '../http.js';
 import { finish } from '../compose.js';
 import { generalAnswer } from '../fallback.js';
 import { resolveDrug } from '../drugs.js';
-import { clip } from '../text.js';
+import { clipSentence } from '../text.js';
 
 const API = 'https://api.fda.gov/drug/label.json';
+const SOURCE = { host: 'api.fda.gov', name: 'openFDA' };
 
 const SECTIONS = [
   { key: 'boxed_warning', label: 'Boxed warning', re: /boxed|black box/i },
@@ -42,20 +43,28 @@ export async function answer(question) {
   const drug = await resolveDrug(question);
   if (!drug) return generalAnswer(question, 'lablens-druglabel', 'No drug name in this question matched RxNorm, so no FDA label was looked up.');
 
-  const names = [...new Set([drug.name, ...drug.ingredients.map(i => i.name)])].map(n => n.toLowerCase());
   const key = env('OPENFDA_API_KEY');
-  let r = null;
-  // A brand name in the question should find that brand's label; an ingredient should find generic labels.
-  const fields = drug.tty === 'BN' || drug.tty === 'SBD'
-    ? ['openfda.brand_name', 'openfda.generic_name', 'openfda.substance_name']
-    : ['openfda.generic_name', 'openfda.substance_name', 'openfda.brand_name'];
-  for (const field of fields) {
-    const search = names.map(n => `${field}:"${n}"`).join('+');
+  const isBrand = ['BN', 'SBD'].includes(drug.tty);
+  const ingredients = (drug.ingredients.length ? drug.ingredients.map(i => i.name) : [drug.name]).map(n => n.toLowerCase());
+  const brandName = drug.name.replace(/^.*\[(.+)\]$/, '$1').toLowerCase();
+  const all = field => ingredients.map(n => `openfda.${field}:"${n}"`).join('+AND+');
+  // Sorting by date alone would pick a combination product for a single-ingredient question.
+  const single = ingredients.length === 1 ? '+AND+NOT+openfda.generic_name:"and"' : '';
+  const RX = '+AND+openfda.product_type:"HUMAN PRESCRIPTION DRUG"';
+  const attempts = [
+    ...(isBrand ? [`openfda.brand_name:"${brandName}"`] : []),
+    all('generic_name') + single, all('substance_name') + single, all('generic_name'),
+    ...(isBrand ? [] : [`openfda.brand_name:"${brandName}"`]),
+  ].flatMap(q => [q + RX, q]);
+  let r = null; let usedAttempt = -1;
+  for (const [i, search] of attempts.entries()) {
     r = await tryJson(`${API}?search=${encodeURIComponent(search).replace(/%2B/g, '+')}&limit=5&sort=effective_time:desc` + (key ? '&api_key=' + key : ''));
-    if (r && r.results && r.results.length) break;
+    if (r && r.results && r.results.length) { usedAttempt = i; break; }
+    if (sourceDown(SOURCE.host)) break;
   }
+  const brandMissing = isBrand && usedAttempt > 1;
   if (!r || !r.results || !r.results.length) {
-    return generalAnswer(question, 'lablens-druglabel', `openFDA has no US product label indexed for ${drug.name}.`);
+    return generalAnswer(question, 'lablens-druglabel', `openFDA has no US product label indexed for ${drug.name}.`, SOURCE);
   }
 
   // Prefer a prescription label with structured sections.
@@ -73,13 +82,14 @@ export async function answer(question) {
   const quoted = [];
   for (const s of wanted) {
     const t = sectionText(label, s);
-    if (t) quoted.push({ section: s.label, text: clip(t, s.key === 'boxed_warning' ? 320 : 420), full_length_chars: t.length });
+    if (t) quoted.push({ section: s.label, text: clipSentence(t, s.key === 'boxed_warning' ? 320 : 420), full_length_chars: t.length });
   }
   const missing = wanted.filter(s => !sectionText(label, s) && s.key !== 'boxed_warning').map(s => s.label);
 
-  const head = `The most recent indexed US label for ${generic}${brand ? ` (${brand})` : ''} from ${mfr || 'the listed labeler'}` +
+  const head = (brandMissing ? `No label is indexed under the brand name ${drug.name}, so this is a label for its active ingredient. ` : '') +
+    `The most recent indexed US label for ${generic}${brand ? ` (${brand})` : ''} from ${mfr || 'the listed labeler'}` +
     `${route ? `, route ${route.toLowerCase()}` : ''}, is SPL version ${label.version || '?'} effective ${eff} (set ID ${setId}); ` +
-    `openFDA indexes ${total} label${total === 1 ? '' : 's'} for this product name. `;
+    `${total.toLocaleString('en-US')} label${total === 1 ? ' matches' : 's match'} this openFDA search. `;
   const body = quoted.length
     ? quoted.map(q => `${q.section} (verbatim excerpt): "${q.text}"`).join(' ')
     : 'This label has none of the requested sections.';

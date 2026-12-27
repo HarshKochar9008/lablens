@@ -6,17 +6,38 @@ const UA = 'LabLens/0.1 (+https://github.com/HarshKochar9008/lablens; Telegraph 
 const cache = new Map();
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX = 500;
+const CACHE_MAX_BYTES = 32 * 1024 * 1024; // one FDA label reply can be over 1 MB; small hosts have 512 MB
+let cacheBytes = 0;
 
 function cacheGet(key) {
   const hit = cache.get(key);
   if (!hit) return undefined;
-  if (Date.now() - hit.t > CACHE_TTL_MS) { cache.delete(key); return undefined; }
+  if (Date.now() - hit.t > CACHE_TTL_MS) { cacheDelete(key); return undefined; }
   return hit.v;
 }
-function cacheSet(key, v) {
-  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
-  cache.set(key, { t: Date.now(), v });
+function cacheDelete(key) {
+  const hit = cache.get(key);
+  if (hit) { cacheBytes -= hit.size; cache.delete(key); }
 }
+function cacheSet(key, v, size = 0) {
+  if (size > CACHE_MAX_BYTES / 4) return;
+  cacheDelete(key);
+  cache.set(key, { t: Date.now(), v, size });
+  cacheBytes += size;
+  while (cache.size > CACHE_MAX || cacheBytes > CACHE_MAX_BYTES) cacheDelete(cache.keys().next().value);
+}
+export function cacheStats() { return { entries: cache.size, bytes: cacheBytes }; }
+export function clearCache() { cache.clear(); cacheBytes = 0; lastFailure.clear(); }
+
+// Host -> time of its last failed call. Lets a miner say "the source could not be reached"
+// instead of wrongly reporting an outage as "no records".
+const lastFailure = new Map();
+export function sourceDown(host, withinMs = 60000) {
+  return Date.now() - (lastFailure.get(host) ?? -Infinity) < withinMs;
+}
+
+const RETRY_STATUS = new Set([429, 500, 502, 503, 504]);
+const RETRY_DELAY_MS = 700;
 
 export async function fetchJson(url, { timeoutMs = 12000, headers = {}, method = 'GET', body, noCache = false } = {}) {
   const key = method + ' ' + url + (body ? ' ' + JSON.stringify(body) : '');
@@ -27,24 +48,42 @@ export async function fetchJson(url, { timeoutMs = 12000, headers = {}, method =
   const h = { Accept: 'application/json', ...headers };
   if (isNode) h['User-Agent'] = UA;
   if (body) h['Content-Type'] = 'application/json';
-  const res = await fetch(url, {
+  const send = () => fetch(url, {
     method,
     headers: h,
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeoutMs),
   });
+  // Public APIs throttle or hiccup briefly (NCBI allows 3 requests/s); one retry usually succeeds.
+  // A timeout is not retried: the time is already spent.
+  let res = null;
+  try { res = await send(); } catch (e) { if (method !== 'GET' || e.name === 'TimeoutError') throw e; }
+  if (!res || (method === 'GET' && RETRY_STATUS.has(res.status))) {
+    await res?.body?.cancel();
+    await new Promise(ok => setTimeout(ok, RETRY_DELAY_MS));
+    res = await send();
+  }
   if (res.status === 404) { if (!noCache) cacheSet(key, null); return null; }
   if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   const text = await res.text();
   let data;
   try { data = JSON.parse(text); } catch { throw new Error(`Non-JSON reply from ${new URL(url).host}`); }
-  if (!noCache) cacheSet(key, data);
+  if (!noCache) cacheSet(key, data, text.length);
   return data;
 }
 
 // Returns null instead of throwing: miners must keep answering when one source is down.
 export async function tryJson(url, opts) {
-  try { return await fetchJson(url, opts); } catch { return null; }
+  const host = new URL(url).host;
+  try {
+    const data = await fetchJson(url, opts);
+    lastFailure.delete(host);
+    return data;
+  } catch (e) {
+    lastFailure.set(host, Date.now());
+    console.warn(JSON.stringify({ t: new Date().toISOString(), source: host, error: e.name === 'TimeoutError' ? 'timeout' : String(e.message).slice(0, 120) }));
+    return null;
+  }
 }
 
 export function qs(params) {

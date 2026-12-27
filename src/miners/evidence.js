@@ -2,7 +2,7 @@
 // ranks trials, systematic reviews and guidelines first, flags retractions, and falls back to
 // Crossref for non-biomedical academic queries. Serves ACADEMIC_SEARCH.
 
-import { tryJson, qs } from '../http.js';
+import { tryJson, qs, sourceDown } from '../http.js';
 import { finish } from '../compose.js';
 import { crossref } from '../fallback.js';
 import { keyTerms, clip } from '../text.js';
@@ -29,9 +29,7 @@ function yearFilter(question) {
 
 async function epmc(query, pageSize = 8) {
   const url = EPMC + '?' + qs({ query, format: 'json', pageSize, resultType: 'core' });
-  // Europe PMC sometimes answers 503 to heavy filtered queries; one retry usually succeeds.
-  let r = await tryJson(url, { timeoutMs: 15000 });
-  if (!r) { await new Promise(ok => setTimeout(ok, 1200)); r = await tryJson(url, { timeoutMs: 15000, noCache: true }); }
+  const r = await tryJson(url, { timeoutMs: 15000 });
   const list = (r && r.resultList && r.resultList.result) || [];
   return {
     total: (r && r.hitCount) || 0,
@@ -49,18 +47,22 @@ async function epmc(query, pageSize = 8) {
 }
 
 export async function answer(question) {
-  const terms = keyTerms(question, { max: 7 });
   const design = designFilter(question);
   const years = yearFilter(question);
+  const terms = keyTerms(question, { max: 7 }).filter(w => !(years && /^(19|20)\d\d$/.test(w)) && !(design && /^(guidelines?|recommendations?|consensus|meta-?analys\w+|rcts?)$/i.test(w)));
   let res = { total: 0, papers: [] }; let used = [];
   for (let n = terms.length; n >= 1; n--) {
     used = terms.slice(0, n);
-    const q = ['(' + used.join(' ') + ')', design, years].filter(Boolean).join(' AND ');
-    res = await epmc(q);
-    if (res.papers.length) break;
+    // Titles and abstracts first: a full-text match often only mentions the words in passing.
+    const inAbstract = '(' + used.map(t => `TITLE_ABS:"${t}"`).join(' AND ') + ')';
+    res = await epmc([inAbstract, design, years].filter(Boolean).join(' AND '));
+    if (!res.papers.length) res = await epmc(['(' + used.map(t => (t.includes(' ') ? `"${t}"` : t)).join(' ') + ')', design, years].filter(Boolean).join(' AND '));
+    if (res.papers.length || sourceDown('www.ebi.ac.uk')) break;
   }
   let source = 'Europe PMC';
+  let relaxed = false;
   if (!res.papers.length && (design || years)) {
+    relaxed = true;
     res = await epmc(terms.slice(0, 3).join(' '));
     used = terms.slice(0, 3);
   }
@@ -72,7 +74,7 @@ export async function answer(question) {
   if (!res.papers.length) {
     return finish({
       question, miner: 'lablens-evidence', coverage: 'none',
-      answer: 'Neither Europe PMC nor Crossref returned publications for this query. Try naming the intervention, population or outcome explicitly.',
+      answer: sourceDown('www.ebi.ac.uk') ? 'Europe PMC could not be reached just now and Crossref returned nothing, so this is not a statement that no publications exist. Try again shortly.' : 'Neither Europe PMC nor Crossref returned publications for this query. Try naming the intervention, population or outcome explicitly.',
       brief: 'No indexed publications found', sources: [],
       extra: { paper_titles: [], dois: [], total_matches: 0 },
     });
@@ -80,8 +82,8 @@ export async function answer(question) {
 
   const papers = res.papers.slice(0, 6);
   const retracted = papers.filter(p => p.retracted);
-  const designLabel = design ? (design.includes('Systematic') ? 'systematic reviews/meta-analyses' : design.includes('Guideline') ? 'guidelines' : 'trials') : 'publications';
-  const text = `${source} indexes ${res.total.toLocaleString('en-US')} ${designLabel} matching "${used.join(' ')}"${years ? ' in the requested period' : ''}. ` +
+  const designLabel = design && !relaxed && source === 'Europe PMC' ? (design.includes('Systematic') ? 'systematic reviews/meta-analyses' : design.includes('Guideline') ? 'guidelines' : 'trials') : 'publications';
+  const text = `${source} indexes ${res.total.toLocaleString('en-US')} ${designLabel} matching "${used.join(' ')}"${years && !relaxed && source === 'Europe PMC' ? ' in the requested period' : ''}. ` +
     `Most relevant: ` + papers.slice(0, 4).map((p, i) => `[${i + 1}] "${clip(p.title, 110)}" (${p.journal ? clip(p.journal, 40) + ', ' : ''}${p.year || 'n.d.'}${p.pmid ? ', PMID ' + p.pmid : ''}${p.doi ? ', doi:' + p.doi : ''})`).join('; ') + '. ' +
     (retracted.length ? `Warning: ${retracted.length} of these is flagged as retracted. ` : 'None of the listed records is flagged as retracted. ') +
     'Relevance ranking is not a quality appraisal; check design, population and risk of bias before relying on a result.';
