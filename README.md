@@ -47,7 +47,7 @@ that LabLens answered, the miner was named in the request rather than chosen by 
 
 ```bash
 node server.js                      # Node 18.17+; no npm install needed to run
-npm install && npm test             # 81 offline tests (fixtures shaped from live API replies), including YAML schema checks
+npm install && npm test             # 126 offline tests (fixtures shaped from live API replies), including YAML schema checks
 BASE_URL=http://localhost:8080 node scripts/smoke.js   # live end-to-end check, needs internet
 ```
 
@@ -64,7 +64,7 @@ Evaluation-pool tooling is in `eval-pool/` (`UPLOAD.md` has the steps).
 ## Honest limitations
 
 - The miners register on general judgment intents, so validation questions can be off-topic. The fallback answers them, but a pass isn't guaranteed. The LLM composer matters a lot here, and a free LLM tier hits its rate limit under a burst; those answers use the template.
-- Misspelt conditions and everyday phrases ("broken wrist", "UTI") may find no ICD-10 code. `lablens-evidence` answers off-topic questions with papers.
+- Misspelt conditions and everyday phrases ("broken wrist", "blood cancer") may find no ICD-10 code. `lablens-evidence` answers off-topic questions with papers.
 - Sources are mostly US-focused.
 - Judges count *distinct* miners. Each LabLens miner uses a different source and gives a different kind of answer, but whether they count separately is the reviewers' call.
 - openFDA allows 1,000 requests/day per IP without a key. Set `OPENFDA_API_KEY` (free) for headroom.
