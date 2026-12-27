@@ -6,81 +6,146 @@ import { tryJson, qs } from '../http.js';
 import { finish } from '../compose.js';
 import { generalAnswer } from '../fallback.js';
 import { LAB_TESTS, ORDER_OF_DRAW } from '../data/labtests.js';
-import { keyTerms, words } from '../text.js';
-import { editDistance } from '../drugs.js';
+import { keyTerms } from '../text.js';
 
 const CT = 'https://clinicaltables.nlm.nih.gov/api/loinc_items/v3/search';
 
-function norm(s) { return ' ' + s.toLowerCase().replace(/[^a-z0-9%+\-/. ]/g, ' ').replace(/\s+/g, ' ') + ' '; }
+// Words that turn a known test name into a different analyte: "lactate dehydrogenase", "creatinine clearance",
+// "ionized calcium", "troponin T". Such a name is never answered from the curated table.
+const AFTER = /^\s*(?:-\s*)?(?:dehydrogenase|breath|1,?\s?25\b|kinase|phosphatase|esterase|esters?|clearance|binding|electrophoresis|aggregation|function|antibod\w+|receptors?|channels?|transport\w*|saturation|satn|tolerance|challenge|score|oxalate|stones?|hydroxide|carbonate|citrate|gluconate|supplement\w*|distribution|variants?|index|factor|fractionation|adhesion|activation|inhibitor|precursor|gene|6[\s-]*phosph\w*|isoenzymes?|isoforms?|fraction|ratio|chloride|phosphate|bicarbonate)(?![a-z])/i;
+const HB_VARIANT = /^\s*(?:a2|a1(?!c)|[sfceh]|bart'?s|variants?)(?![\w%.])/i;
+const BEFORE = /(?:ioni[sz]ed|free|1,\s?25(?:[\s-]*\(oh\)\d?)?|indirect|unconjugated|non-?hdl|vldl|remnant|oxidi[sz]ed|glycated|glycosylated|fetal|foetal|dihydroxy|reticulocyte|bone|prostatic|acid|pyruvate|lipoprotein|corrected|mean (?:cell|corpuscular)|random access|galactose|iron[- ]binding|direct|small dense|serum free|corpuscular|anti-?\w*|pre)[\s-]+$/i;
+// Common words or minerals: a test only when the question is about a lab test.
+const EVERYDAY = new Set(['iron', 'alt', 'ast', 'pt', 'tg', 'tlc', 'acr', 'sodium', 'calcium', 'potassium', 'chloride', 'magnesium', 'phosphate', 'phosphorus', 'phosphorous', 'urea', 'hb', 'plt', 'bun', 'platelet']);
+const LAB_CUE = /\b(loinc|tubes?|specimens?|samples?|serum|plasma|blood|urine|csf|levels?|tests?|lab\w*|convert\w*|conversion|units?|range|normal|results?|values?|high|low|elevated|draw|collect\w*|measure\w*|assays?|analytes?|ha?emolysis)\b/i;
+const VALUE_THERE = /\d\s*(?:%|[a-zµμ]+\s*\/\s*[a-z]+)/i;
 
-export function matchTest(question) {
-  const q = norm(question);
-  let best = null;
-  for (const t of LAB_TESTS) {
-    for (const s of t.syn) {
-      const needle = ' ' + s.toLowerCase() + ' ';
-      if (q.includes(needle) || q.includes(' ' + s.toLowerCase() + '?') || q.includes(' ' + s.toLowerCase() + ',')) {
-        if (!best || s.length > best.len) best = { test: t, len: s.length, via: s };
-      }
+const escapeRe = x => x.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const SYNONYMS = LAB_TESTS.flatMap(test => [...test.syn, ...(test.typos || [])].map(via => ({ test, via, re: new RegExp(`(?<![\\w-])${escapeRe(via)}(?![\\w+]|-\\w)`, 'gi') })))
+  .sort((a, b) => b.via.length - a.via.length);
+
+// Every curated test named in the question, with its position; the longest name wins where names overlap.
+export function findTests(question) {
+  const found = [];
+  let excluded = false;
+  const labQuestion = LAB_CUE.test(question) || VALUE_THERE.test(question);
+  for (const { test, via, re } of SYNONYMS) {
+    for (const m of question.matchAll(re)) {
+      const start = m.index; const end = start + m[0].length;
+      if (found.some(f => start < f.end && end > f.start)) continue;
+      const after = question.slice(end); const before = question.slice(0, start);
+      const other = AFTER.test(after) || (test.id === 'hemoglobin' && HB_VARIANT.test(after)) || (BEFORE.test(before) && !BEFORE.test(via.slice(0, via.lastIndexOf(' ') + 1)));
+      if (!labQuestion && EVERYDAY.has(via.toLowerCase())) continue;
+      found.push({ test, via, start, end, other });
+      if (other) excluded = true;
     }
   }
-  return best || misspelt(question);
+  return { tests: found.filter(f => !f.other), others: found.filter(f => f.other), excluded };
 }
 
-// "creatinin", "hemoglobn": one or two letters off a long one-word test name.
-function misspelt(question) {
-  for (const w of words(question).map(x => x.toLowerCase())) {
-    if (w.length < 7) continue;
-    for (const t of LAB_TESTS) {
-      for (const s of t.syn) {
-        if (/\s/.test(s) || s.length < 7) continue;
-        const d = editDistance(w, s);
-        if (d <= (s.length >= 10 ? 2 : 1)) return { test: t, len: s.length, via: s, corrected_from: w };
-      }
-    }
-  }
-  return null;
+export function matchTest(question) {
+  const { tests, others } = findTests(question);
+  // Next to "creatine kinase MB and troponin" the second name is still a clear match; a lone excluded name is not.
+  return others.length ? null : tests.reduce((best, t) => (!best || t.via.length > best.via.length ? t : best), null);
 }
 
 const unitKey = u => u.toLowerCase().replace(/\s+/g, '').replace(/[μµ]/g, 'u').replace(/^mcg/, 'ug');
 // Units of the same dimension, relative to g/L or mol/L, so mg/dL can be turned into mg/L in code.
 const MASS = { 'g/dl': 10, 'g/l': 1, 'mg/dl': 1e-2, 'mg/l': 1e-3, 'ug/ml': 1e-3, 'ug/dl': 1e-5, 'ug/l': 1e-6, 'ng/ml': 1e-6, 'ng/dl': 1e-8, 'pg/ml': 1e-9, 'ng/l': 1e-9 };
+// Enzyme and hormone activity: U is IU, and µIU/mL is the same as mIU/L.
+const ACTIVITY = { 'u/l': 1, 'iu/l': 1, 'miu/ml': 1, 'mu/ml': 1, 'u/ml': 1e3, 'iu/ml': 1e3, 'miu/l': 1e-3, 'mu/l': 1e-3, 'uiu/ml': 1e-3, 'uu/ml': 1e-3 };
 const MOLES = { 'mol/l': 1, 'mmol/l': 1e-3, 'umol/l': 1e-6, 'nmol/l': 1e-9, 'pmol/l': 1e-12 };
-const UNIT = '(?:mmol\\s*/\\s*mol|(?:[mµμunp]|mc)?mol\\s*/\\s*l|(?:[mµμunp]|mc)?g\\s*/\\s*[dm]?l|%|meq\\s*/\\s*l|[µμu]kat\\s*/\\s*l|(?:[µμu]|m)?iu\\s*/\\s*m?l|u\\s*/\\s*l)(?![a-z])';
-const shown = u => u.replace(/\s+/g, '').replace(/^(?:u|μ|mc)(?=mol|g|kat)/i, 'µ').replace(/dl$/i, 'dL').replace(/ml$/i, 'mL').replace(/\/l$/i, '/L');
+const UNIT = '(?:mmol\\s*/\\s*mol|(?:[mµμunp]|mc)?mol\\s*/\\s*l|(?:[mµμunp]|mc)?g\\s*/\\s*[dm]?l|%|meq\\s*/\\s*l|[µμu]kat\\s*/\\s*l|(?:[µμu]|m)?i?u\\s*/\\s*m?l)(?![a-z])';
+const shown = u => u.replace(/\s+/g, '').replace(/^(?:u|μ|mc)(?=mol|g|kat|iu|u)/i, 'µ').replace(/dl$/i, 'dL').replace(/ml$/i, 'mL').replace(/\/l$/i, '/L');
 
-function sameDimension(a, b) { return [MASS, MOLES].find(t => a in t && b in t); }
+function sameDimension(a, b) { return [MASS, MOLES, ACTIVITY].find(t => a in t && b in t); }
 
 // "1,200" is a thousands separator; "7,5" is a decimal comma.
 function readNumber(s) {
   return Number(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.'));
 }
 
-/**
- * Reads the value with its unit ("126 mg/dL", "7,5 %", "1,200 mg/dL") and the unit asked for, if any.
- * `value` is rescaled to the test's own unit; `asked` keeps the number and unit as written.
- */
-export function parseValue(question, test) {
-  const m = question.match(new RegExp(`(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(${UNIT})`, 'i'));
+const NUMBER = '\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?';
+
+// Every "number unit" in the question; a range ("100-126 mg/dL") gives both ends, the upper one first.
+function findValues(question) {
+  const out = [];
+  for (const m of question.matchAll(new RegExp(`(?<![\\d.,^])(?:(${NUMBER})\\s*(?:-|–|to)\\s*)?(${NUMBER})\\s*(${UNIT})`, 'gi'))) {
+    const pos = { unit: shown(m[3]), start: m.index, end: m.index + m[0].length };
+    out.push({ value: readNumber(m[2]), ...pos });
+    if (m[1]) out.push({ value: readNumber(m[1]), ...pos });
+  }
+  return out;
+}
+
+// The unit asked for has to be asked for: "to/in/into/as <unit>" or "how many <unit>". Any other unit in the
+// question (a cutoff, a second result) is not a target.
+function findTarget(question) {
+  const lead = '(?:\\b(?:to|in|into|as)|=|→|->|\\b(?:how many|how much|what|which)(?:\\s+is)?)\\s+(?:(?:the|si|a|units?|of|terms|blood|serum)\\s+)*(?:(?:bun|urea(?: nitrogen)?|glucose)\\s+(?:in\\s+)?)?';
+  const m = [...question.matchAll(new RegExp(`${lead}(${UNIT}|ifcc|ngsp|dcct|percent(?:age)?)`, 'gi'))].pop();
   if (!m) return null;
-  const value = readNumber(m[1]);
-  const unit = shown(m[2]);
-  const from = unitKey(unit);
-  const conv = unitKey(test.conv.split(' ')[0]);
-  const si = unitKey(test.si.split(' ')[0]);
-  const rest = question.slice(m.index + m[0].length);
-  const t = rest.match(new RegExp(UNIT, 'i')) || question.slice(0, m.index).match(new RegExp(UNIT, 'i'));
-  const target = t ? shown(t[0]) : null;
-  const base = { value, unit, target, asked: `${value} ${unit}` };
-  for (const [direction, own] of [['to_si', conv], ['to_conv', si]]) {
-    if (from === own) return { ...base, direction };
+  const word = m[1].toLowerCase();
+  const unit = word === 'ifcc' ? 'mmol/mol' : /^(ngsp|dcct|percent)/.test(word) ? '%' : shown(m[1]);
+  return { unit, start: m.index };
+}
+
+// Rescales a value to the test's own conventional or SI unit; null when the unit does not fit the test.
+export function readFor(test, v) {
+  const from = unitKey(v.unit);
+  const own = [['to_si', unitKey(test.conv.split(' ')[0])], ['to_conv', unitKey(test.si.split(' ')[0])]];
+  const base = { ...v, asked: `${v.value} ${v.unit}` };
+  for (const [direction, unit] of own) if (from === unit) return { ...base, direction };
+  for (const [direction, unit] of own) {
+    const dim = sameDimension(from, unit);
+    if (dim) return { ...base, value: v.value * dim[from] / dim[unit], direction, rescaled: true };
   }
-  // mEq/L equals mmol/L only for the single-charge ions whose table entry has both units.
-  for (const [direction, own] of [['to_si', conv], ['to_conv', si]]) {
-    const dim = sameDimension(from, own);
-    if (dim) return { ...base, value: value * dim[from] / dim[own], direction, rescaled: true };
+  return null;
+}
+
+/**
+ * Works out which value belongs to which test and which one is asked about.
+ * Returns { main: {test, v}, also: [{test, v}], unfit } - every value that fits its test is converted, so nothing is guessed away.
+ */
+function readQuestion(question, found) {
+  const mentions = [...found.tests, ...found.others];
+  const target = findTarget(question);
+  const pairs = []; let unfit = null;
+  for (const value of findValues(question)) {
+    // Nearest test name, before or after the number.
+    const near = mentions.map(m => ({ m, d: m.end <= value.start ? value.start - m.end : m.start - value.end })).sort((a, b) => a.d - b.d)[0];
+    if (!near || near.m.other) continue;
+    const v = readFor(near.m.test, value);
+    if (!v) { unfit = unfit || { test: near.m.test, mention: near.m, unit: value.unit }; continue; }
+    const differs = target && unitKey(target.unit) !== unitKey(value.unit);
+    pairs.push({ test: near.m.test, mention: near.m, v: { ...v, target: differs ? target.unit : null } });
   }
-  return { ...base, direction: null };
+  // The value right before the target ("8% in IFCC"), or named twice, is the one asked about.
+  const before = target ? pairs.filter(p => target.start >= p.v.end && target.start - p.v.end <= 2) : [];
+  const asked = before.find(p => p.v.end === Math.max(...before.map(x => x.v.end)));
+  const twice = pairs.find((p, i) => pairs.some((x, k) => k > i && x.test === p.test && x.v.asked === p.v.asked));
+  // "... convert ALT to µkat/L"
+  const named = question.match(/\bconvert\s+(?:the\s+)?/i);
+  const told = named && pairs.find(p => mentions.some(m => m.test === p.test && m.start === named.index + named[0].length));
+  const main = asked || twice || told || pairs[0] || null;
+  return { main, also: pairs.filter(p => p !== main), unfit, target };
+}
+
+// BUN counts only the nitrogen in urea: urea = BUN × 2.14 by mass, and the same mmol/L.
+function bunUrea(question, found, main) {
+  if (!main || !['bun', 'urea'].includes(main.test.id)) return null;
+  const to = found.tests.find(t => ['bun', 'urea'].includes(t.test.id) && t.test.id !== main.test.id && t.start > main.v.start && /\b(?:to|in|into|as)\s+(?:the\s+|serum\s+)?$/i.test(question.slice(0, t.start)));
+  if (!to) return null;
+  const { v } = main;
+  const mgdl = v.direction === 'to_si' ? v.value : v.value / main.test.factor;
+  const mmol = mgdl * main.test.factor;
+  const toMmol = v.target ? unitKey(v.target) === 'mmol/l' : v.direction === 'to_conv';
+  const out = to.test.id === 'urea' ? mgdl * 2.14 : mgdl / 2.14;
+  const name = to.test.id === 'urea' ? 'urea' : 'urea nitrogen';
+  const value = round(toMmol ? mmol : out);
+  return {
+    from: `${v.asked} (${main.test.id === 'bun' ? 'urea nitrogen' : 'urea'})`, to: `${value} ${toMmol ? 'mmol/L' : 'mg/dL'} (${name})`, value,
+    formula: 'urea mg/dL = BUN mg/dL × 2.14; BUN mg/dL × 0.357 = urea mmol/L',
+  };
 }
 
 function convert(test, v) {
@@ -135,6 +200,22 @@ const OTHER_SPECIMENS = [
   { re: /\b(saliva|stool|faecal|fecal|pleural|ascitic|synovial)\b/i, loinc: /saliva|stool|pleural|peritoneal|synovial|body fluid/i },
 ];
 
+// The specimen counts only when it describes the analyte ("CSF glucose", "creatinine in a 24-hour urine"),
+// not anywhere in the question ("low urine output", "urine-negative patient").
+const FLUID = '(?:urine|urinary|csf|cerebrospinal(?: fluid)?|saliva|stool|faecal|fecal|pleural(?: fluid)?|ascitic(?: fluid)?|synovial(?: fluid)?)';
+function specimenOf(question, mention) {
+  const before = mention ? question.slice(0, mention.start) : ''; const after = mention ? question.slice(mention.end) : '';
+  const near = mention && (before.match(new RegExp(`\\b(${FLUID})(?:\\s+(?:for|total))?[\\s:,-]+$`, 'i')) ||
+    after.match(new RegExp(`^\\s*[(,]?\\s*(?:(?:level|concentration|loinc|code|test)\\s+)*(?:(?:in|from|of|on|for)\\s+)?(?:(?:an?|the|spot|random|timed)\\s+)*(?:24[\\s-]?h(?:ou)?rs?\\s+)?(${FLUID})\\b(?!-|\\s+(?:output|volume|flow))`, 'i')));
+  let word = near && near[1];
+  // No value and no blood word: "24-hour urine collection for creatinine" is still about urine.
+  if (!word && !VALUE_THERE.test(question) && !/\b(serum|plasma|blood)\b/i.test(question)) {
+    const any = question.match(new RegExp(`\\b(${FLUID})\\b(?!-|\\s+(?:output|volume|flow))`, 'i'));
+    word = any && any[1];
+  }
+  return word ? OTHER_SPECIMENS.find(s => s.re.test(word)) : null;
+}
+
 async function loincSearch(question, specimen, analyte) {
   const terms = analyte || keyTerms(question, { max: 6 }).filter(w => !LOINC_NOISE.test(w) && !new RegExp(`^${UNIT}$`, 'i').test(w)).slice(0, 4).join(' ');
   if (!terms) return [];
@@ -145,7 +226,7 @@ async function loincSearch(question, specimen, analyte) {
   // Best first: the analyte itself, in the wanted specimen, reported as a plain concentration.
   const wanted = specimen ? specimen.loinc : /(serum or plasma|in blood|platelet poor plasma)/i;
   const score = x => ((x[2] || '').toLowerCase() === terms.toLowerCase() ? 0 : 4000) + (wanted.test(x[1]) ? 0 : 2000) +
-    (/\[(mass|moles|units|#)\/volume\]/i.test(x[1]) ? 0 : 1000) + (x[1] || '').length;
+    (/\[(mass|moles|units|#|enzymatic activity|catalytic activity)\/volume\]/i.test(x[1]) ? 0 : 1000) + (x[1] || '').length;
   return rows.sort((a, b) => score(a) - score(b)).slice(0, 5).map(x => ({ loinc: x[0], long_name: x[1], component: x[2] }));
 }
 
@@ -161,35 +242,38 @@ export async function answer(question) {
     });
   }
 
-  let m = matchTest(question);
-  // The curated table is for serum, plasma and whole blood: another specimen has a different code.
-  const specimen = OTHER_SPECIMENS.find(s => s.re.test(question));
-  const analyte = m && m.via;
-  if (m && specimen && !/urine/i.test(m.test.specimen)) m = null;
-  if (!m) {
-    const found = await loincSearch(question, specimen, analyte);
-    if (!found.length) return generalAnswer(question, 'lablens-labtests', 'No laboratory test was recognised in this question.', { host: 'clinicaltables.nlm.nih.gov', name: 'The NLM LOINC service' });
-    const text = `The NLM LOINC service returns these candidate codes: ` +
-      found.map((f, i) => `[${i + 1}] LOINC ${f.loinc}, "${f.long_name}"`).join('; ') +
-      '. Pick the code whose specimen and property (mass vs moles, serum vs blood) match the method your lab actually reports.';
+  const found = findTests(question);
+  const read = readQuestion(question, found);
+  const m = read.main ? read.main.mention : (read.unfit ? read.unfit.mention : matchTest(question));
+  // The curated table is for serum, plasma and whole blood: another specimen has different codes, but the
+  // same arithmetic.
+  let specimen = specimenOf(question, m);
+  if (specimen && m && /urine/i.test(m.test.specimen)) specimen = null;
+  const conv = read.main ? bunUrea(question, found, read.main) || convert(read.main.test, read.main.v) : null;
+  const also = read.also.map(p => ({ test: p.test, c: convert(p.test, p.v) })).filter(x => x.c && !(conv && x.c.from === conv.from && x.test === m.test));
+  const alsoText = also.length ? ` Also in the question: ${also.map(x => `${x.test.name}: ${x.c.from} = ${x.c.to}`).join('; ')}.` : '';
+  if (!m || specimen) {
+    const list = await loincSearch(question, specimen, m && m.via);
+    if (!list.length && !conv) return generalAnswer(question, 'lablens-labtests', 'No laboratory test was recognised in this question.', { host: 'clinicaltables.nlm.nih.gov', name: 'The NLM LOINC service' });
+    const text = (conv ? `Conversion: ${conv.from} = ${conv.to} (${m.test.name.replace(/\s*\(.*\)$/, '')}; the factor is the same in every body fluid).${alsoText} ` : '') +
+      (list.length ? 'The NLM LOINC service returns these candidate codes: ' + list.map((f, i) => `[${i + 1}] LOINC ${f.loinc}, "${f.long_name}"`).join('; ') +
+        '. Pick the code whose specimen and property (mass vs moles, serum vs blood) match the method your lab actually reports.' : 'No LOINC code was found for this specimen.');
     return finish({
-      question, miner: 'lablens-labtests', answer: text, brief: `LOINC candidates: ${found.slice(0, 3).map(f => f.loinc).join(', ')}`,
-      sources: found.slice(0, 5).map(f => ({ title: `LOINC ${f.loinc}: ${f.long_name}`, url: `https://loinc.org/${f.loinc}` })),
-      data: { candidates: found }, coverage: 'specialist',
+      question, miner: 'lablens-labtests', answer: text, brief: conv ? `${m.test.name}: ${conv.from} = ${conv.to}` : `LOINC candidates: ${list.slice(0, 3).map(f => f.loinc).join(', ')}`,
+      sources: list.length ? list.map(f => ({ title: `LOINC ${f.loinc}: ${f.long_name}`, url: `https://loinc.org/${f.loinc}` })) : [{ title: 'NLM Clinical Table Search Service: LOINC', url: CT }],
+      data: { candidates: list, ...(conv ? { conversion: conv } : {}) }, coverage: 'specialist',
       limitations: ['Not in the curated core panel; candidates come from LOINC text search and need a human check.'],
     });
   }
 
   const t = m.test;
   const rec = await loincRecord(t.loinc);
-  const v = parseValue(question, t);
-  const conv = v ? convert(t, v) : null;
 
-  let text = (m.corrected_from ? `Read "${m.corrected_from}" as "${m.via}". ` : '') + `${t.name} is coded LOINC ${t.loinc}${rec ? ` ("${rec.long_name}", confirmed in the NLM LOINC service)` : ''}. ` +
+  let text = ((t.typos || []).includes(m.via) ? `Read "${m.via}" as "${t.syn[0]}". ` : '') + (t.id === 'troponin_i' && !/\bi\b|ctni/i.test(m.via) ? 'The question does not say which troponin; this is troponin I (troponin T has other codes and cut-offs). ' : '') + `${t.name} is coded LOINC ${t.loinc}${rec ? ` ("${rec.long_name}", confirmed in the NLM LOINC service)` : ''}. ` +
     `Specimen: ${t.specimen}. Usual collection: ${t.tube}. ` +
     `Conventional unit ${t.conv}; SI unit ${t.si}` + (t.convertText ? ` (${t.convertText}).` : (t.factor !== 1 ? ` (SI = conventional × ${t.factor}).` : ' (numerically the same).'));
-  if (conv) text += ` Conversion: ${conv.from} = ${conv.to}.` + (conv.unsupported_target ? ` This table has no conversion to ${conv.unsupported_target} for this test.` : '');
-  else if (v && !v.direction) text += ` The unit "${v.unit}" given in the question is not the usual unit for this test, so no conversion was made.`;
+  if (conv) text += ` Conversion: ${conv.from} = ${conv.to}.` + (conv.unsupported_target ? ` This table has no conversion to ${conv.unsupported_target} for this test.` : '') + alsoText;
+  else if (read.unfit) text += ` The unit "${read.unfit.unit}" given in the question is not the usual unit for this test, so no conversion was made.`;
   if (t.note) text += ` Lab note: ${t.note}`;
   text += ' Reference intervals are method- and population-specific; use the reporting laboratory\'s own range.';
 
@@ -201,7 +285,7 @@ export async function answer(question) {
       { title: 'NLM Clinical Table Search Service: LOINC', url: `https://clinicaltables.nlm.nih.gov/api/loinc_items/v3/search?sf=LOINC_NUM&terms=${t.loinc}` },
     ],
     data: {
-      test: t.id, matched_on: m.via, name: t.name, loinc: t.loinc, loinc_long_name: rec ? rec.long_name : null, loinc_confirmed: !!rec,
+      test: t.id, matched_on: m.via.toLowerCase(), name: t.name, loinc: t.loinc, loinc_long_name: rec ? rec.long_name : null, loinc_confirmed: !!rec,
       specimen: t.specimen, tube: t.tube, conventional_unit: t.conv, si_unit: t.si, si_factor: t.factor ?? null, formula: t.convertText || null,
       conversion: conv, note: t.note || null,
     },
