@@ -1,0 +1,67 @@
+200    4226ms  lablens-druglabel  specialist src=3  Q: What are the contraindications on the US label for metformin?
+      → Metformin Hydrochloride US label v3 (2026-12-18), boxed warning
+200    1612ms  lablens-druglabel  specialist src=3  Q: Does the isotretinoin label carry a boxed warning?
+      → Isotretinoin US label v22 (2026-12-08), boxed warning
+200     833ms  lablens-druglabel  specialist src=3  Q: Indications for Ozempic according to the FDA label
+      → Ozempic US label v1 (2026-07-30), boxed warning
+200     307ms  lablens-druglabel  fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+200    3833ms  lablens-evidence   specialist src=6  Q: Recent randomised trials comparing SGLT2 inhibitors and GLP-1 agonists in type 2 diabetes
+      → 7 trials found; top: Inpatient safety, effectiveness of SGLT2…
+200     984ms  lablens-evidence   specialist src=6  Q: Systematic reviews on vitamin D supplementation and fractures
+      → 106 systematic reviews/meta-analyses found; top: Effect of vitamin D…
+200    1247ms  lablens-evidence   specialist src=6  Q: Transformer attention mechanism papers
+      → 3068 publications found; top: Information-Shared Transformer for Efficient…
+200    1010ms  lablens-evidence   specialist src=6  Q: What is the capital of Australia?
+      → 1340 publications found; top: Passive House (Passive Haus): The Value…
+200    5347ms  lablens-genes      specialist src=3  Q: Identifiers and location of the human BRCA1 gene
+      → BRCA1: NCBI 672, ENSG00000012048, P38398
+200    1024ms  lablens-genes      specialist src=3  Q: What protein does CFTR encode and which diseases is it linked to?
+      → CFTR: NCBI 1080, ENSG00000001626, P13569
+200     921ms  lablens-genes      specialist src=3  Q: Mouse Trp53 Ensembl ID
+      → Trp53: NCBI 22059, ENSMUSG00000059552, P02340
+200     308ms  lablens-genes      fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+200    3158ms  lablens-icd10      specialist src=2  Q: What is ICD-10 code E11.9?
+      → E11.9: Type 2 diabetes mellitus without complications
+200     652ms  lablens-icd10      specialist src=2  Q: ICD-10-CM codes for iron deficiency anemia
+      → D50.9: Iron deficiency anemia, unspecified
+200     411ms  lablens-icd10      specialist src=2  Q: Code for essential hypertension
+      → I10: Essential (primary) hypertension
+200    1843ms  lablens-icd10      fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+200    2840ms  lablens-labtests   specialist src=2  Q: Convert fasting glucose 126 mg/dL to mmol/L
+      → Fasting glucose: 126 mg/dL = 6.99 mmol/L
+200    1381ms  lablens-labtests   specialist src=2  Q: What is the LOINC code and tube for HbA1c, and what is 7% in IFCC units?
+      → Haemoglobin A1c: 7 % (NGSP/DCCT) = 53 mmol/mol (IFCC)
+200     511ms  lablens-labtests   specialist src=1  Q: What is the order of draw for blood collection tubes?
+      → Order of draw: culture, citrate, serum, heparin, EDTA, fluoride
+200    1400ms  lablens-labtests   fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+200    3158ms  lablens-recalls    specialist src=2  Q: Have there been FDA recalls of metformin extended-release?
+      → 91 FDA drug recalls for metformin; latest D-0657-2026 (Class II)
+200     660ms  lablens-recalls    specialist src=2  Q: Recent class I recalls of infusion pumps
+      → 97 FDA device recalls for infusion pumps; latest Z-0586-2026 (Class I)
+200     426ms  lablens-recalls    specialist src=2  Q: Food recalls for listeria in cheese
+      → 768 FDA food recalls for listeria cheese; latest H-0247-2027 (Class I)
+200    1886ms  lablens-recalls    fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+200    3821ms  lablens-rxnorm     specialist src=2  Q: What is the RxCUI and active ingredient of Glucophage?
+      → Glucophage: RxCUI 151827, ingredient metformin
+200     913ms  lablens-rxnorm     specialist src=2  Q: Which brand names contain atorvastatin?
+      → atorvastatin: RxCUI 83367
+200     799ms  lablens-rxnorm     specialist src=2  Q: Normalise "metfromin 500" to RxNorm
+      → metformin: RxCUI 6809
+200     620ms  lablens-rxnorm     fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+200    3191ms  lablens-trials     specialist src=6  Q: Find recruiting phase 3 trials for type 2 diabetes in India
+      → 24 matching trials on ClinicalTrials.gov; top NCT07784270
+200    1672ms  lablens-trials     specialist src=1  Q: What is the status of NCT04368728?
+      → NCT04368728: completed, phase 2/phase 3
+200     688ms  lablens-trials     specialist src=6  Q: Registered trials of semaglutide for obesity in the United Kingdom or Germany
+      → 61 matching trials on ClinicalTrials.gov; top NCT05646706
+200     650ms  lablens-trials     fallback   src=5  Q: What is the capital of Australia?
+      → The Australian Capital Territory (ACT), known as the Federal Capital Territory…
+
+32/32 answered with a real answer.
+smoke exit 0
