@@ -13,11 +13,11 @@ const SOURCE = { host: 'api.fda.gov', name: 'openFDA' };
 const SECTIONS = [
   { key: 'boxed_warning', label: 'Boxed warning', re: /boxed|black box/i },
   { key: 'indications_and_usage', label: 'Indications and usage', re: /\bindicat|used for|approved for|use[sd]? (in|to)|what (is|does) .* (for|treat)/i },
-  { key: 'contraindications', label: 'Contraindications', re: /contraindicat|should not|must not|avoid/i },
+  { key: 'contraindications', alt: 'do_not_use', label: 'Contraindications', re: /contraindicat|should not|must not|avoid/i },
   { key: 'warnings_and_cautions', alt: 'warnings', label: 'Warnings and precautions', re: /warning|precaution|caution|risk/i },
   { key: 'adverse_reactions', label: 'Adverse reactions', re: /adverse|side effect|reaction/i },
   { key: 'drug_interactions', label: 'Drug interactions', re: /interact/i },
-  { key: 'pregnancy', alt: 'use_in_specific_populations', label: 'Pregnancy / specific populations', re: /pregnan|lactat|breast|pediatric|paediatric|elderly|geriatric|renal|hepatic/i },
+  { key: 'pregnancy', alt: ['pregnancy_or_breast_feeding', 'use_in_specific_populations'], label: 'Pregnancy / specific populations', re: /pregnan|lactat|breast|pediatric|paediatric|elderly|geriatric|renal|hepatic/i },
   { key: 'dosage_and_administration', label: 'Dosage and administration (label text)', re: /dos(e|age|ing)|administ|how (much|to take)/i },
   { key: 'mechanism_of_action', label: 'Mechanism of action', re: /mechanism|how does .* work/i },
 ];
@@ -30,7 +30,7 @@ function pickSections(question) {
 }
 
 function sectionText(label, s) {
-  const v = label[s.key] || (s.alt && label[s.alt]);
+  const v = label[s.key] || label[[].concat(s.alt || []).find(k => label[k])];
   if (!v || !v.length) return null;
   return v.join(' ').replace(/\s+/g, ' ').replace(/^\d+(\.\d+)*\s+[A-Z][A-Z &]+\s+/, '').trim();
 }
@@ -51,24 +51,41 @@ export async function answer(question) {
   // Sorting by date alone would pick a combination product for a single-ingredient question.
   const single = ingredients.length === 1 ? '+AND+NOT+openfda.generic_name:"and"' : '';
   const RX = '+AND+openfda.product_type:"HUMAN PRESCRIPTION DRUG"';
+  const inBrand = `openfda.brand_name:"${brandName}"`;
   const attempts = [
-    ...(isBrand ? [`openfda.brand_name:"${brandName}"`] : []),
+    ...(isBrand ? [`${inBrand}+AND+${all('generic_name')}`, `${inBrand}+AND+${all('substance_name')}`, inBrand] : []),
     all('generic_name') + single, all('substance_name') + single, all('generic_name'),
-    ...(isBrand ? [] : [`openfda.brand_name:"${brandName}"`]),
+    ...(isBrand ? [] : [inBrand]),
   ].flatMap(q => [q + RX, q]);
-  let r = null; let usedAttempt = -1;
+  // A brand can cover products with other ingredients (Tylenol PM, Tylenol lidocaine cream), and openFDA
+  // sorts by date: keep only labels with this drug's ingredients, and exactly those where possible.
+  const mainWord = n => n.replace(/\(.*?\)/g, ' ').split(/[^a-z0-9]+/).sort((a, b) => b.length - a.length)[0].slice(0, 9);
+  const contents = l => [...((l.openfda || {}).generic_name || []), ...((l.openfda || {}).substance_name || [])].join(' ').toLowerCase();
+  const sameDrug = l => ingredients.every(n => contents(l).includes(mainWord(n)));
+  const onlyThese = l => {
+    const o = l.openfda || {};
+    if (o.substance_name) return o.substance_name.length === ingredients.length;
+    return ((o.generic_name || [''])[0].split(/,|\band\b/i).length) === ingredients.length; // biologics often have no substance list
+  };
+  const isRx = l => ((l.openfda || {}).product_type || [])[0] === 'HUMAN PRESCRIPTION DRUG';
+  const fetchLabels = async search => {
+    const x = await tryJson(`${API}?search=${encodeURIComponent(search).replace(/%2B/g, '+')}&limit=10&sort=effective_time:desc` + (key ? '&api_key=' + key : ''));
+    return { x, labels: ((x && x.results) || []).filter(sameDrug) };
+  };
+  const pick = list => list.find(l => l.indications_and_usage && isRx(l)) || list[0];
+  let label = null; let r = null; let usedAttempt = -1;
+  let combination = null;
   for (const [i, search] of attempts.entries()) {
-    r = await tryJson(`${API}?search=${encodeURIComponent(search).replace(/%2B/g, '+')}&limit=5&sort=effective_time:desc` + (key ? '&api_key=' + key : ''));
-    if (r && r.results && r.results.length) { usedAttempt = i; break; }
+    const { x, labels } = await fetchLabels(search);
+    label = pick(labels.filter(onlyThese));
+    if (label) { r = x; usedAttempt = i; break; }
+    if (labels.length && !combination) combination = { label: pick(labels), r: x, i };
     if (sourceDown(SOURCE.host)) break;
   }
-  const brandMissing = isBrand && usedAttempt > 1;
-  if (!r || !r.results || !r.results.length) {
-    return generalAnswer(question, 'lablens-druglabel', `openFDA has no US product label indexed for ${drug.name}.`, SOURCE);
-  }
+  if (!label && combination) ({ label, r, i: usedAttempt } = combination);
+  if (!label) return generalAnswer(question, 'lablens-druglabel', `openFDA has no US product label indexed for ${drug.name}.`, SOURCE);
+  const brandMissing = isBrand && usedAttempt > 5;
 
-  // Prefer a prescription label with structured sections.
-  const label = r.results.find(l => l.indications_and_usage && (l.openfda && (l.openfda.product_type || [])[0] === 'HUMAN PRESCRIPTION DRUG')) || r.results[0];
   const o = label.openfda || {};
   const brand = (o.brand_name || [])[0];
   const generic = (o.generic_name || [])[0] || drug.name;
@@ -86,7 +103,21 @@ export async function answer(question) {
   }
   const missing = wanted.filter(s => !sectionText(label, s) && s.key !== 'boxed_warning').map(s => s.label);
 
-  const head = (brandMissing ? `No label is indexed under the brand name ${drug.name}, so this is a label for its active ingredient. ` : '') +
+  // A question about a boxed warning always gets a direct answer. Over-the-counter labels have none, but the
+  // prescription form of the same ingredient may.
+  let boxedNote = '';
+  let rxLabel = null;
+  if (SECTIONS[0].re.test(question) && !sectionText(label, SECTIONS[0])) {
+    boxedNote = `The ${brand || generic} label${isRx(label) ? '' : ' (over the counter)'} has no boxed warning. `;
+    if (!isRx(label)) {
+      const { labels } = await fetchLabels(all('generic_name') + single + RX);
+      rxLabel = labels.filter(onlyThese).find(l => sectionText(l, SECTIONS[0])) || null;
+      const t = rxLabel && clipSentence(sectionText(rxLabel, SECTIONS[0]), 320);
+      if (rxLabel) boxedNote += `The prescription label for ${ingredients.join(' and ')} (${((rxLabel.openfda || {}).manufacturer_name || ['labeler'])[0].replace(/\.$/, '')}, effective ${fmtDate(rxLabel.effective_time)}) does: "${t}" `;
+    }
+  }
+
+  const head = (brandMissing ? `No label is indexed under the brand name ${drug.name}, so this is a label for its active ingredient. ` : '') + boxedNote +
     `The most recent indexed US label for ${generic}${brand ? ` (${brand})` : ''} from ${mfr || 'the listed labeler'}` +
     `${route ? `, route ${route.toLowerCase()}` : ''}, is SPL version ${label.version || '?'} effective ${eff} (set ID ${setId}); ` +
     `${total.toLocaleString('en-US')} label${total === 1 ? ' matches' : 's match'} this openFDA search. `;
@@ -104,6 +135,7 @@ export async function answer(question) {
       { title: `DailyMed label: ${brand || generic} (${mfr || 'labeler'}), effective ${eff}`, url: dailymed },
       { title: `openFDA drug label record ${label.id}`, url: `${API}?search=id:"${label.id}"` },
       { title: `RxNorm: ${drug.name} (RxCUI ${drug.rxcui})`, url: `https://mor.nlm.nih.gov/RxNav/search?searchBy=RXCUI&searchTerm=${drug.rxcui}` },
+      ...(rxLabel ? [{ title: `DailyMed prescription label: ${ingredients.join(' + ')}`, url: `https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=${rxLabel.set_id}` }] : []),
     ],
     data: {
       drug: { query: drug.query, rxcui: drug.rxcui, name: drug.name, ingredients: drug.ingredients },
