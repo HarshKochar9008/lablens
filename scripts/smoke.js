@@ -9,7 +9,8 @@ const BASE = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, ''
 let fails = 0;
 const rows = [];
 
-for (const m of MINERS) {
+// Miners run side by side; each miner's own questions run in order.
+await Promise.all(MINERS.map(async m => {
   for (const question of [...m.samples, 'What is the capital of Australia?']) {
     const t0 = Date.now();
     try {
@@ -26,7 +27,8 @@ for (const m of MINERS) {
       rows.push({ miner: m.slug, status: 'ERR ' + e.message, ms: Date.now() - t0, question });
     }
   }
-}
+}));
+rows.sort((a, b) => a.miner.localeCompare(b.miner));
 
 for (const r of rows) console.log(`${String(r.status).padEnd(4)} ${String(r.ms).padStart(6)}ms  ${r.miner.padEnd(18)} ${String(r.coverage || '').padEnd(10)} src=${r.sources ?? '-'}  Q: ${r.question}\n      → ${r.brief || ''}`);
 console.log(`\n${rows.length - fails}/${rows.length} answered with a real answer.`);

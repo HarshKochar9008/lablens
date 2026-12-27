@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/*.test.js",
+    "check": "for f in server.js scripts/*.js src/*.js src/*/*.js test/*.js; do node --check \"$f\" || exit 1; done",
     "yaml": "node scripts/gen-yaml.js",
     "smoke": "node scripts/smoke.js"
   },
