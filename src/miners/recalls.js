@@ -31,10 +31,15 @@ function detectClass(question) {
   return 'Class ' + ({ 1: 'I', 2: 'II', 3: 'III' }[m[1]] || m[1].toUpperCase());
 }
 
+// "2000 mg" and "2000 IU" are doses, not years; the enforcement data starts in 2004.
+const NOT_A_DOSE = String.raw`\b(?![\s-]*(?:mg|mcg|[µμ]g|ug|g|gm|grams?|ml|l|iu|i\.u\.|units?|meq|ct|count|tablets?|capsules?|pills?)\b)`;
+const DATED = new RegExp(String.raw`\b(in|during|from|since|after)\s+(20\d{2})${NOT_A_DOSE}`, 'i');
+const BARE_YEAR = new RegExp(String.raw`\b(200[4-9]|20[1-3]\d)${NOT_A_DOSE}`, 'i');
+
 function detectReportDates(question) {
-  const m = question.match(/\b(in|during|from|since|after)\s+(20\d{2})\b/i);
+  const m = question.match(DATED);
   if (!m) {
-    const year = question.match(/\b(20[012]\d)\b/);
+    const year = question.match(BARE_YEAR);
     return year ? { from: year[1], to: year[1], label: `reported in ${year[1]}` } : null;
   }
   if (/^(in|during)$/i.test(m[1])) return { from: m[2], to: m[2], label: `reported in ${m[2]}` };
@@ -93,7 +98,7 @@ export async function answer(question) {
     if (found(res)) subject = knownDrug;
   }
   if (!found(res) && (cats.length === 1 && cat !== 'drug' || asksForRecalls)) {
-    const terms = joinCompounds(keyTerms(question, { max: 5 })).filter(w => !/^(class|foods?|devices?|medical|because|due|happened|issued|announced|safe|eat|contaminat\w*|problems?|issues?|quality|risks?|medications?|20\d\d)$/i.test(w)).slice(0, 4);
+    const terms = joinCompounds(keyTerms(question, { max: 5 })).filter(w => !/^(class|foods?|devices?|medical|because|due|happened|issued|announced|safe|eat|contaminat\w*|problems?|issues?|quality|risks?|medications?|linked|associated|related|tied|connected|involving|possible|potential|suspected|illness(?:es)?|20\d\d)$/i.test(w)).slice(0, 4);
     const tryIn = async (c, clauses, label) => {
       if (found(res) || sourceDown(SOURCE.host)) return;
       const x = await run(c, clauses);

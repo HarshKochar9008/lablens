@@ -21,18 +21,21 @@ const NOT_GENES = new Set(['DNA', 'RNA', 'MRNA', 'USA', 'FDA', 'WHO', 'NIH', 'NC
 
 // Ordinary words that sit next to "gene" ("the gene located", "cancer genes").
 const NEAR_GENE = new Set(['point', 'missense', 'germline', 'somatic', 'common', 'rare', 'random', 'mouse', 'human', 'disease', 'cancer', 'tumor', 'tumour', 'rat', 'mice', 'yeast', 'fly', 'family', 'therapy', 'encode', 'encodes', 'found', 'called', 'linked', 'causes',
-  'cause', 'mutate', 'map', 'maps', 'panel', 'pool', 'set', 'sets', 'editing', 'silent', 'target', 'single', 'blood', 'heart', 'brain', 'lies', 'sits', 'make', 'makes', 'work', 'works']);
+  'cause', 'mutate', 'map', 'maps', 'panel', 'pool', 'set', 'sets', 'editing', 'silent', 'target', 'single', 'blood', 'heart', 'brain', 'lies', 'sits', 'make', 'makes', 'work', 'works',
+  'cell', 'cells', 'null', 'stop', 'gain', 'loss', 'driver', 'lethal', 'faulty', 'broken', 'bad', 'fused', 'fusion', 'viral', 'virus', 'plant', 'host', 'jump', 'drive', 'bank', 'flow', 'gun', 'dose', 'copy', 'marker']);
+// Before "mutation" almost any adjective can stand, so an ordinary-looking word must be a known, often mutated gene.
+const MUTATED = /^(kras|nras|hras|braf|egfr|pten|kit|met|ret|alk|apc|atm|cftr|hfe|hbb|mthfr|jak|flt|npm|gba|lep|vhl|rb|nf|dmd|fmr|htt|mlh|msh|palb|chek|tert|abl)$/i;
 
 export function detectGeneSymbols(text) {
   const out = [];
   const ws = words(text);
-  const near = w => /^(genes?|mutations?)$/i.test(w || '');
+  const nearGene = (w, i) => [ws[i - 1], ws[i + 1]].some(x => /^genes?$/i.test(x || '') || (MUTATED.test(w) && /^mutations?$/i.test(x || '')));
   for (const [i, w] of ws.entries()) {
     const u = w.toUpperCase();
     if (NOT_GENES.has(u)) continue;
     // Gene-symbol shaped: starts with a letter, 2-10 chars, and has a digit or is all caps.
     if (!/^[A-Za-z][A-Za-z0-9-]{1,9}$/.test(w)) continue;
-    const looksSymbol = /\d/.test(w) || (w === u && w.length >= 3) || (/^[A-Za-z][a-z]{2,5}$/.test(w) && (near(ws[i - 1]) || near(ws[i + 1])) && keyTerms(w).length > 0 && !NEAR_GENE.has(w.toLowerCase()));
+    const looksSymbol = /\d/.test(w) || (w === u && w.length >= 3) || (/^[A-Za-z][a-z]{2,5}$/.test(w) && nearGene(w, i) && keyTerms(w).length > 0 && !NEAR_GENE.has(w.toLowerCase()));
     if (looksSymbol && !out.some(o => o.toUpperCase() === u)) out.push(w);
   }
   return out;

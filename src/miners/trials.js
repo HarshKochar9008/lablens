@@ -16,7 +16,9 @@ const SOURCE = { host: 'clinicaltrials.gov', name: 'ClinicalTrials.gov' };
 
 function studyUrl(id) { return `https://clinicaltrials.gov/study/${id}`; }
 
-function simplify(s) {
+// Countries the question asked about come first, so a long list cannot hide them.
+function simplify(s, asked = []) {
+  const isAsked = c => asked.some(a => c.includes(a));
   const p = s.protocolSection || {};
   const id = p.identificationModule || {};
   const st = p.statusModule || {};
@@ -39,7 +41,7 @@ function simplify(s) {
     primary_completion: st.primaryCompletionDateStruct && st.primaryCompletionDateStruct.date,
     last_update: st.lastUpdatePostDateStruct && st.lastUpdatePostDateStruct.date,
     sponsor: sp.leadSponsor && sp.leadSponsor.name,
-    countries: [...new Set(loc.map(l => l.country).filter(Boolean))].slice(0, 8),
+    countries: [...new Set(loc.map(l => l.country).filter(Boolean))].sort((a, b) => isAsked(b) - isAsked(a)).slice(0, 8),
     primary_outcomes: out.map(o => o.measure).slice(0, 2),
     url: studyUrl(id.nctId),
   };
@@ -125,12 +127,12 @@ export async function answer(question) {
   }
   // Without any trial wording, accept the registry's match only if most studies really are about the question.
   const about = t => [t.title, ...t.conditions, ...t.interventions].join(' ').toLowerCase();
-  const onTopic = asksForTrials || (used.length === terms.length && r && (r.studies || []).map(simplify).filter(t => used.every(w => about(t).includes(w.toLowerCase()))).length * 2 >= (r.studies || []).length);
+  const onTopic = asksForTrials || (used.length === terms.length && r && (r.studies || []).map(s => simplify(s)).filter(t => used.every(w => about(t).includes(w.toLowerCase()))).length * 2 >= (r.studies || []).length);
   if (!r || !r.studies || !r.studies.length || !onTopic) {
     return generalAnswer(question, 'lablens-trials', 'ClinicalTrials.gov returned no registered studies for this question.', SOURCE);
   }
 
-  const trials = r.studies.map(simplify);
+  const trials = r.studies.map(s => simplify(s, countries));
   const total = r.totalCount ?? trials.length;
   const filt = filterText(phases, statuses, countries);
   const top = trials.slice(0, 4).map((t, i) => `[${i + 1}] ${t.nct_id} "${clip(t.title, 90)}" (${phaseLabel(t.phases)}, ${statusLabel(t.status)}, n=${t.enrollment ?? '?'}${t.countries.length ? ', ' + t.countries.slice(0, 3).join('/') : ''})`).join('; ');

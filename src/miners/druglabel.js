@@ -108,13 +108,13 @@ export async function answer(question) {
   let boxedNote = '';
   let rxLabel = null;
   if (SECTIONS[0].re.test(question) && !sectionText(label, SECTIONS[0])) {
-    boxedNote = `The ${brand || generic} label${isRx(label) ? '' : ' (over the counter)'} has no boxed warning. `;
-    if (!isRx(label)) {
-      const { labels } = await fetchLabels(all('generic_name') + single + RX);
-      rxLabel = labels.filter(onlyThese).find(l => sectionText(l, SECTIONS[0])) || null;
-      const t = rxLabel && clipSentence(sectionText(rxLabel, SECTIONS[0]), 320);
-      if (rxLabel) boxedNote += `The prescription label for ${ingredients.join(' and ')} (${((rxLabel.openfda || {}).manufacturer_name || ['labeler'])[0].replace(/\.$/, '')}, effective ${fmtDate(rxLabel.effective_time)}) does: "${t}" `;
-    }
+    boxedNote = `The ${brand || generic} label${isRx(label) ? (route ? ` (${route.toLowerCase()})` : '') : ' (over the counter)'} has no boxed warning. `;
+    // Labels differ by route and form: eye drops can lack the warning that the tablets carry.
+    const { labels } = await fetchLabels(all('generic_name') + single + RX + '+AND+_exists_:boxed_warning');
+    rxLabel = labels.filter(onlyThese).find(l => sectionText(l, SECTIONS[0])) || null;
+    const t = rxLabel && clipSentence(sectionText(rxLabel, SECTIONS[0]), 320);
+    const rxRoute = rxLabel && ((rxLabel.openfda || {}).route || []).join(', ').toLowerCase();
+    if (rxLabel) boxedNote += `${isRx(label) ? 'Another' : 'The'} prescription label for ${ingredients.join(' and ')} (${rxRoute ? rxRoute + ', ' : ''}${((rxLabel.openfda || {}).manufacturer_name || ['labeler'])[0].replace(/\.$/, '')}, effective ${fmtDate(rxLabel.effective_time)}) does: "${t}" `;
   }
 
   const head = (brandMissing ? `No label is indexed under the brand name ${drug.name}, so this is a label for its active ingredient. ` : '') + boxedNote +

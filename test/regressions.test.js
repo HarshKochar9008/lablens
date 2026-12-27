@@ -759,3 +759,56 @@ test('recalls: "baby powder" does not match milk powder for babies', async () =>
   mock([/food\/enforcement.*"baby" AND .*"powder"/, hits(2)], [/food\/enforcement.*"baby".*"powder"/, hits(2)]);
   assert.notEqual((await ask('recalls', 'baby powder recall')).coverage, 'specialist');
 });
+
+// --- second review ---
+
+test('recalls: a dose is not a report year', async () => {
+  mock([/enforcement/, hits(91)]);
+  for (const q of ['Has metformin 2000 mg been recalled?', 'vitamin D 2000 IU tablets recall']) {
+    await ask('recalls', q);
+    assert.ok(calls.some(c => /enforcement/.test(c)), q);
+    assert.ok(!calls.some(c => /report_date:\[/.test(c)), q);
+  }
+  calls = []; clearCache();
+  await ask('recalls', 'metformin recalls 2025');
+  assert.ok(calls.some(c => /report_date:\[20250101/.test(c)));
+});
+
+test('recalls: "linked to" and "associated with illness" are not search terms', async () => {
+  mock([/enforcement.*(linked|associated)/, null], [/food\/enforcement/, hits(111)]);
+  assert.equal((await ask('recalls', 'recalls of cantaloupe linked to salmonella')).data.subject, 'cantaloupe salmonella');
+  assert.equal((await ask('recalls', 'recalls of cucumbers associated with illness')).data.subject, 'cucumbers');
+});
+
+test('druglabel: no boxed warning on one label does not hide the one on another route', async () => {
+  const eye = { ...lbl('CIPROFLOXACIN', 'CIPROFLOXACIN', ['CIPROFLOXACIN']) }; delete eye.boxed_warning;
+  eye.openfda = { ...eye.openfda, route: ['OPHTHALMIC'], product_type: ['HUMAN PRESCRIPTION DRUG'] };
+  const oral = { ...eye, set_id: 'oral-set', openfda: { ...eye.openfda, route: ['ORAL'] }, boxed_warning: ['WARNING: TENDINITIS AND TENDON RUPTURE.'] };
+  mock(...brandMock('2551', 'ciprofloxacin', '2551', 'ciprofloxacin'), ['label.json', u => ({ results: [/_exists_:boxed_warning/.test(decodeURIComponent(u.search)) ? oral : eye] })]);
+  const a = await ask('druglabel', 'Does ciprofloxacin carry a boxed warning?');
+  assert.match(a.answer, /ophthalmic\) has no boxed warning/);
+  assert.match(a.answer, /oral.*TENDON RUPTURE/s);
+});
+
+test('genes: words that describe a mutation are not gene symbols', async () => {
+  const { detectGeneSymbols } = await import('../src/miners/genes.js');
+  for (const q of ['What is the sickle cell mutation?', 'sickle cell gene?', 'What is a null mutation?', 'How does a stop mutation affect translation?', 'a lethal mutation', 'driver mutations in cancer']) {
+    assert.deepEqual(detectGeneSymbols(q), [], q);
+  }
+  assert.deepEqual(detectGeneSymbols('kras mutation'), ['kras']);
+  assert.deepEqual(detectGeneSymbols('CFTR mutation'), ['CFTR']);
+});
+
+test('labtests: "antihypertensive potassium" is potassium; "anti-insulin" is not insulin', async () => {
+  const { matchTest } = await import('../src/miners/labtests.js');
+  assert.equal(matchTest('A patient on antihypertensive potassium 5.8 mEq/L - convert to mmol/L').test.id, 'potassium');
+  assert.equal(matchTest('LOINC code for anti-insulin test'), null);
+});
+
+test('trials: the country asked for is shown even at the end of a long site list', async () => {
+  const country = ['United States', 'Argentina', 'Australia', 'Brazil', 'Canada', 'China', 'France', 'Germany', 'India'];
+  mock(['clinicaltrials.gov', { totalCount: 1, studies: [{ protocolSection: { identificationModule: { nctId: 'NCT00000001', briefTitle: 'Diabetes study' }, statusModule: { overallStatus: 'RECRUITING' }, contactsLocationsModule: { locations: country.map(c => ({ country: c })) } } }] }]);
+  const a = await ask('trials', 'Recruiting diabetes trials in India');
+  assert.match(a.answer, /India\/United States/);
+  assert.ok(a.data.trials[0].countries.includes('India'));
+});
