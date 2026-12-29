@@ -9,7 +9,7 @@ Each miner wraps a different official, free, public source. Every answer is shor
 | `lablens-trials` | Registered trials by condition, drug or NCT ID: phase, status as of today, enrolment, countries, sponsor, primary outcome | ClinicalTrials.gov API v2 | RESEARCH_QUERY_GENERAL |
 | `lablens-druglabel` | Verbatim US label sections (boxed warning, indications, contraindications…) with SPL version, effective date and a DailyMed link | openFDA labels + RxNorm | RESEARCH_QUERY_GENERAL |
 | `lablens-recalls` | FDA recalls for drugs, devices and food: class, status, reason, firm, dates | openFDA enforcement | RESEARCH_QUERY_GENERAL |
-| `lablens-rxnorm` | Brand, generic or misspelt drug name → RxCUI, ingredients, brands, strengths, dose forms | RxNorm / RxNav | RESEARCH_QUERY_GENERAL |
+| `lablens-rxnorm` | Brand, generic or misspelt drug name → RxCUI, ingredients, brands, strengths, dose forms; compares the ingredients of two or more names | RxNorm / RxNav | RESEARCH_QUERY_GENERAL |
 | `lablens-genes` | Gene symbol → NCBI Gene ID, Ensembl ID + assembly coordinates, UniProt accession, function, disease annotations | NCBI, Ensembl, UniProt | RESEARCH_QUERY_GENERAL |
 | `lablens-labtests` | **MLT special.** Lab test → LOINC (confirmed live), specimen, tube, order of draw, conventional↔SI conversion (HbA1c NGSP↔IFCC, BUN↔urea…) | NLM LOINC + curated MLT table | RESEARCH_QUERY_GENERAL |
 | `lablens-icd10` | ICD-10-CM code ↔ title, categories, condition → candidate codes | NLM Clinical Tables (CDC NCHS) | RESEARCH_QUERY_GENERAL |
@@ -47,7 +47,7 @@ that LabLens answered, the miner was named in the request rather than chosen by 
 
 ```bash
 node server.js                      # Node 18.17+; no npm install needed to run
-npm install && npm test             # 154 offline tests (fixtures shaped from live API replies), including YAML schema checks
+npm install && npm test             # 162 offline tests (fixtures shaped from live API replies), including YAML schema checks
 BASE_URL=http://localhost:8080 node scripts/smoke.js   # live end-to-end check, needs internet
 ```
 

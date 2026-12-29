@@ -855,6 +855,101 @@ test('rxnorm: an everyday word is a drug only in a drug question', async () => {
   assert.equal((await ask('rxnorm', 'What is the RxCUI for water?')).coverage, 'specialist');
 });
 
+// --- rxnorm: two drugs in one question ---
+
+// name as asked: [RxCUI, RxNorm name, type, base ingredients]. RxNorm links salts (PIN) and combinations (MIN) to them.
+const RX_DRUGS = {
+  hydralazine: ['5470', 'hydralazine', 'IN', ['5470 hydralazine']], hydroxyzine: ['5553', 'hydroxyzine', 'IN', ['5553 hydroxyzine']],
+  tylenol: ['202433', 'Tylenol', 'BN', ['161 acetaminophen']], panadol: ['202432', 'Panadol', 'BN', ['161 acetaminophen']],
+  acetaminophen: ['161', 'acetaminophen', 'IN', ['161 acetaminophen']], paracetamol: ['161', 'acetaminophen', 'IN', ['161 acetaminophen']],
+  janumet: ['700516', 'Janumet', 'BN', ['6809 metformin', '593411 sitagliptin']],
+  metformin: ['6809', 'metformin', 'IN', ['6809 metformin']], glipizide: ['4821', 'glipizide', 'IN', ['4821 glipizide']],
+  'metformin glipizide': ['352381', 'glipizide / metformin', 'MIN', ['6809 metformin', '4821 glipizide']],
+  'metoprolol tartrate': ['203191', 'metoprolol tartrate', 'PIN', ['6918 metoprolol']], 'metoprolol succinate': ['221124', 'metoprolol succinate', 'PIN', ['6918 metoprolol']],
+  augmentin: ['151392', 'Augmentin', 'BN', ['723 amoxicillin', '48203 clavulanate']], amoxicillin: ['723', 'amoxicillin', 'IN', ['723 amoxicillin']],
+  'amoxicillin clavulanate': ['19711', 'amoxicillin / clavulanate', 'MIN', ['723 amoxicillin', '48203 clavulanate']], clavulanate: ['48203', 'clavulanate', 'IN', ['48203 clavulanate']],
+  iron: ['90176', 'iron', 'IN', ['90176 iron']], cholesterol: ['2438', 'cholesterol', 'IN', ['2438 cholesterol']], coffee: ['1', 'coffee allergenic extract', 'IN', ['1 coffee']], tea: ['2', 'tea', 'IN', ['2 tea']],
+};
+const rxDrugs = (...first) => {
+  const byId = id => Object.values(RX_DRUGS).find(d => d[0] === id);
+  mock(...first, rxOnly(Object.fromEntries(Object.entries(RX_DRUGS).map(([k, d]) => [k, d[0]]))),
+    [/spellingsuggestions.*hydralazin$/, { suggestionGroup: { suggestionList: { suggestion: ['hydralazine'] } } }],
+    [/\/properties\.json/, u => { const d = byId(u.pathname.split('/').at(-2)); return { properties: { rxcui: d[0], name: d[1], tty: d[2] } }; }],
+    [/\/related\.json/, u => ({ relatedGroup: { conceptGroup: [
+      { tty: 'IN', conceptProperties: byId(u.pathname.split('/').at(-2))[3].map(i => ({ rxcui: i.split(' ')[0], name: i.split(' ')[1], tty: 'IN' })) },
+      { tty: 'DF', conceptProperties: [{ rxcui: '317541', name: 'Oral Tablet', tty: 'DF' }] }] } })]);
+};
+const compared = async q => { const o = await ask('rxnorm', q); return [o.data.comparison, ...(o.data.drugs || []).map(d => d.name)]; };
+
+test('rxnorm: both drugs in a comparison are looked up, whatever the wording', async () => {
+  rxDrugs();
+  for (const q of ['Is hydralazine the same drug as hydroxyzine?', 'Are hydralazine and hydroxyzine the same drug?', 'hydralazine vs hydroxyzine', 'Hydralazine vs. hydroxyzine',
+    'What is the difference between hydralazine and hydroxyzine?', 'I want to compare hydralazine with hydroxyzine', 'How does hydralazine compare to hydroxyzine?',
+    'Compare hydralazine and hydroxyzine with respect to ingredients', 'Is RxCUI 5470 the same as RxCUI 5553?', 'Can hydralazine be confused with hydroxyzine?']) {
+    assert.deepEqual(await compared(q), ['different', 'hydralazine', 'hydroxyzine'], q);
+  }
+  const out = await ask('rxnorm', 'Is hydralazine the same drug as hydroxyzine?');
+  assert.match(out.answer, /hydralazine and hydroxyzine are listed as different drugs.*closely related ingredients separately/);
+  assert.match(out.answer, /RxCUI 5470.*RxCUI 5553/);
+  assert.equal(out.source_count, 2);
+});
+
+test('rxnorm: names, brands and salts with the same ingredient are reported as the same ingredient', async () => {
+  rxDrugs();
+  assert.deepEqual(await compared('Are Tylenol and Panadol the same drug?'), ['same', 'Tylenol', 'Panadol']);
+  assert.deepEqual(await compared('Is paracetamol the same as acetaminophen?'), ['same', 'acetaminophen', 'acetaminophen']);
+  assert.deepEqual(await compared('metoprolol tartrate vs metoprolol succinate'), ['same', 'metoprolol tartrate', 'metoprolol succinate']);
+  assert.match((await ask('rxnorm', 'metoprolol tartrate vs metoprolol succinate')).answer, /same active ingredient, metoprolol.*can still differ in salt/);
+});
+
+test('rxnorm: a combination is compared by all of its ingredients', async () => {
+  rxDrugs();
+  assert.deepEqual(await compared('metformin vs glipizide'), ['different', 'metformin', 'glipizide']);
+  assert.deepEqual(await compared('Is Augmentin the same as amoxicillin and clavulanate?'), ['same', 'Augmentin', 'amoxicillin / clavulanate']);
+  assert.deepEqual(await compared('Is Janumet the same as metformin?'), ['overlap', 'Janumet', 'metformin']);
+  assert.match((await ask('rxnorm', 'Is Janumet the same as metformin?')).answer, /not the same.*metformin is in both.*sitagliptin/);
+  assert.deepEqual(await compared('Compare Tylenol, Janumet and metformin'), ['overlap', 'Tylenol', 'Janumet', 'metformin']);
+});
+
+test('rxnorm: when RxNorm does not return the ingredients, two drugs are not called different', async () => {
+  rxDrugs([/203191\/related/, null]);
+  const out = await ask('rxnorm', 'metoprolol tartrate vs metoprolol succinate');
+  assert.equal(out.data.comparison, 'unknown');
+  assert.doesNotMatch(out.answer, /different drugs|same active/);
+});
+
+test('rxnorm: a name it cannot find is said so, and a corrected spelling is flagged', async () => {
+  rxDrugs();
+  const one = await ask('rxnorm', 'Is Tylenol the same as Zzyxol?');
+  assert.equal(one.data.name, 'Tylenol');
+  assert.match(one.answer, /^This miner could not match "Zzyxol"/);
+  const fixed = await ask('rxnorm', 'hydroxyzine vs hydralazin');
+  assert.equal(fixed.data.comparison, 'different');
+  assert.match(fixed.limitations.join(), /"hydralazin" was spelling-corrected to "hydralazine"/);
+});
+
+test('rxnorm: the purpose of a comparison is not taken for one of the drugs', async () => {
+  rxDrugs();
+  for (const q of ['Compare metformin and glipizide for cholesterol', 'Compare metformin and glipizide in terms of cholesterol', 'Is metformin different from glipizide in people with high cholesterol?']) {
+    assert.deepEqual(await compared(q), ['different', 'metformin', 'glipizide'], q);
+  }
+});
+
+test('rxnorm: a comparison says that names outside the US market can mean something else', async () => {
+  rxDrugs();
+  assert.match((await ask('rxnorm', 'hydralazine vs hydroxyzine')).answer, /US market.*sold elsewhere/);
+});
+
+test('rxnorm: everyday words count as drugs only beside a real one, and a long list is cut', async () => {
+  rxDrugs();
+  assert.notEqual((await ask('rxnorm', 'Is coffee the same as tea?')).coverage, 'specialist');
+  assert.deepEqual(await compared('iron vs metformin'), ['different', 'iron', 'metformin']);
+  calls = [];
+  const out = await ask('rxnorm', 'compare metformin, glipizide, ' + Array.from({ length: 300 }, (_, i) => 'drugname' + i).join(', '));
+  assert.ok(calls.length < 40, `${calls.length} requests`);
+  assert.match(out.limitations.join(), /first 4 names/);
+});
+
 // ===== Found by comparing 134 adversarial questions with origin/main =====
 
 test('recalls: a product the FDA does not cover is not matched to devices', async () => {
