@@ -14,7 +14,7 @@ Items marked `[FILL]` need the entrant. Keep contact details out of this public 
 - **projectName:** LabLens
 - **githubUrl:** https://github.com/HarshKochar9008/lablens
 - **accessUrl / liveUrl:** https://lablens-51vx.onrender.com (`/health` for status)
-- **demoUrl:** `[FILL: link to the 2–5 minute recording]`
+- **demoUrl:** https://cdn.jsdelivr.net/gh/HarshKochar9008/lablens@main/submission/lablens-demo.mp4 (2:45, with captions; the file is `submission/lablens-demo.mp4` in the repository)
 
 ### publicSummary
 
@@ -54,7 +54,7 @@ Network: Ethereum Sepolia testnet (chain 11155111). All eight pairs are active, 
 
 Three passes were needed. Validation is public: https://devnode.telegraphprotocol.com/api/miners/6476/validation (change the ID for the others).
 
-Serving conditions: one Node.js service with no runtime dependencies. Price paid per MCP request: $0.01. Hosting: `[FILL: Render plan and monthly cost; render.yaml specifies free]`. Language model: `[FILL: provider, model and cost]`. All eight share one host, so a host outage affects all of them.
+Serving conditions: one Node.js service with no runtime dependencies. Price paid per MCP request: $0.01. Hosting: Render free plan, $0 a month. Language model: openai/gpt-oss-120b on Groq's free tier, $0; when its rate limit is reached, answers use a template instead. All eight share one host, so a host outage affects all of them.
 
 Licensing: MIT for the code. Data terms are listed per source in the README.
 
@@ -88,8 +88,8 @@ Leave blank unless there is use by other groups. Our own requests are not indepe
 
 ## Before sending
 
-- [ ] Miners claim posted on issue #267 (`submission/CLAIM_COMMENT.md`)
-- [ ] Demo recorded and linked
-- [ ] Hosting and model costs filled in
-- [ ] Evidence files pushed, so the links work
+- [x] Miners claim posted on issue #267 (`submission/CLAIM_COMMENT.md`)
+- [x] Demo recorded and linked
+- [x] Hosting and model costs filled in
+- [x] Evidence files pushed, so the links work
 - [ ] All eight miners included in the entry
