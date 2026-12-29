@@ -455,6 +455,18 @@ test('evidence: a guideline published in two journals is listed once', async () 
   assert.equal((await ask('evidence', 'atrial fibrillation')).source_count, 1);
 });
 
+test('evidence: a letter with the same title does not hide that the paper was retracted', async () => {
+  const title = 'Bowel disease and developmental disorder in children';
+  mock(['europepmc', epmcReply([
+    pub(title, { pubTypeList: { pubType: ['Retracted Publication', 'Journal Article'] } }),
+    pub(title, { pmid: '2', pubTypeList: { pubType: ['Letter', 'Comment'] } }),
+    pub('Retraction--' + title, { pmid: '3', pubTypeList: { pubType: ['Retraction Notice'] } }),
+  ])]);
+  const out = await ask('evidence', 'bowel disease developmental disorder children');
+  assert.match(out.answer, /Warning: .*Bowel disease.* flagged as retracted/);
+  assert.doesNotMatch(out.answer, /Retraction--/);
+});
+
 test('evidence: a download notice is not quoted as the key sentence', async () => {
   mock(['europepmc', epmcReply([pub('Atrial fibrillation guide', { abstractText: 'This guide covers dosing in common clinical situations. Additional information and downloads can be found on a website (www.example.eu). The tool can be accessed at https://example.eu/tool.' })])]);
   assert.match((await ask('evidence', 'atrial fibrillation')).answer, /“This guide covers dosing in common clinical situations\.”/);

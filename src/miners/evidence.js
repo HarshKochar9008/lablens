@@ -111,15 +111,16 @@ async function epmc(query, sort) {
         open_access: x.isOpenAccess === 'Y', cited_by: x.citedByCount || 0, abstract: x.abstractText,
         url: x.doi ? 'https://doi.org/' + x.doi : (x.pmid ? `https://pubmed.ncbi.nlm.nih.gov/${x.pmid}/` : `https://europepmc.org/article/${x.source}/${x.id}`),
       };
-    }).filter(p => !NOTICE.test(p.title) && !p.pub_types.some(t => /erratum|retraction of publication/i.test(t))),
+    }).filter(p => !NOTICE.test(p.title) && !p.pub_types.some(t => /erratum|retraction (?:of publication|notice)/i.test(t))),
   };
 }
 
 // Europe PMC's own order favours new papers, so the best-known study can be missing from it.
 async function search(query, terms) {
   const [recent, cited] = await Promise.all([epmc(query), epmc(query, 'CITED desc')]);
-  // Keyed by title: joint guidelines appear in several journals under different DOIs.
-  const unique = [...new Map([...recent.papers, ...cited.papers].map(p => [p.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' '), p])).values()];
+  // Keyed by title: joint guidelines appear in several journals under different DOIs. A retracted paper
+  // keeps its own key, so a letter with the same title cannot hide the warning.
+  const unique = [...new Map([...recent.papers, ...cited.papers].map(p => [p.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ') + (p.retracted ? '|retracted' : ''), p])).values()];
   const now = new Date().getUTCFullYear();
   const score = p => {
     const title = p.title.toLowerCase();
