@@ -84,7 +84,9 @@ async function compare(question, { drugs, missing, cut }) {
 
   return finish({
     question, miner: 'lablens-rxnorm',
-    answer: [verdict, ...lines, ...notes, 'This compares names and ingredients only, not doses, effects or whether one can replace the other. RxNorm covers the US market; a brand sold elsewhere under the same name can contain something else.'].join(' '),
+    answer: [verdict, 'RxNorm covers the US market; a brand sold elsewhere under the same name can contain something else.', ...lines, ...notes,
+      'This compares names and ingredients only, not doses, effects or whether one can replace the other.'].join(' '),
+    verbatim: true,
     brief: `${rows.map(r => r.name).join(' vs ')}: ${short}`,
     sources: [...new Map(rows.map(r => [r.rxcui, r])).values()].map(r => ({ title: `RxNav: ${r.name} (RxCUI ${r.rxcui})`, url: `https://mor.nlm.nih.gov/RxNav/search?searchBy=RXCUI&searchTerm=${r.rxcui}` })),
     data: { comparison, shared_ingredients: shared, drugs: rows, not_recognised: missing },

@@ -940,6 +940,15 @@ test('rxnorm: a comparison says that names outside the US market can mean someth
   assert.match((await ask('rxnorm', 'hydralazine vs hydroxyzine')).answer, /US market.*sold elsewhere/);
 });
 
+test('rxnorm: the language model cannot drop the caution from a comparison', async () => {
+  llmOn();
+  rxDrugs(['llm.test', { choices: [{ finish_reason: 'stop', message: { content: 'RxNorm lists hydralazine and hydroxyzine as distinct ingredients with no shared components [1][2].' } }] }]);
+  const out = await ask('rxnorm', 'hydralazine vs hydroxyzine');
+  assert.equal(out.composed_by, 'template');
+  assert.match(out.answer, /listed as different drugs.*RxNorm covers the US market.*sold elsewhere.*RxCUI 5470/);
+  assert.equal((await ask('rxnorm', 'hydralazine RxCUI')).answer.startsWith('RxNorm lists hydralazine and hydroxyzine'), true);
+});
+
 test('rxnorm: everyday words count as drugs only beside a real one, and a long list is cut', async () => {
   rxDrugs();
   assert.notEqual((await ask('rxnorm', 'Is coffee the same as tea?')).coverage, 'specialist');

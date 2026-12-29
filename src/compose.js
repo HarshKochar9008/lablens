@@ -64,6 +64,7 @@ Never give personal medical advice, dosing for a person, or a diagnosis.`;
  * @param {string} p.miner
  * @param {string} [p.coverage]  'specialist' | 'fallback' | 'none'
  * @param {string[]} [p.limitations]
+ * @param {boolean} [p.verbatim]  send the template as written: its cautions must not be reworded away
  */
 export async function finish(p) {
   const sources = (p.sources || []).filter(s => s && s.url);
@@ -72,7 +73,7 @@ export async function finish(p) {
   // When only some of the matches are listed, a model tends to count or generalise from the sample
   // ("there are three trials" for 11 matches), so those answers stay deterministic.
   const sampled = p.coverage !== 'fallback' && p.data && p.data.total_matches > sources.length;
-  if (llmConfigured() && !sampled && (sources.length || p.coverage === 'none')) {
+  if (llmConfigured() && !sampled && !p.verbatim && (sources.length || p.coverage === 'none')) {
     const evidence = { as_of: new Date().toISOString().slice(0, 10), sources: sources.map((s, i) => ({ n: i + 1, ...s })), data: p.data };
     const general = p.coverage === 'fallback' || p.coverage === 'none';
     const out = await llmChat([
