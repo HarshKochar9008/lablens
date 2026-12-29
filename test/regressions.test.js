@@ -327,6 +327,178 @@ test('evidence: searches titles and abstracts first, with phrases kept together'
   assert.match(calls.find(c => c.includes('europepmc')), /TITLE_ABS:"vitamin D" AND TITLE_ABS:"supplementation" AND TITLE_ABS:"fractures"/);
 });
 
+// Europe PMC replies in the shape of the real "core" records (29 Dec 2026).
+const pub = (title, x = {}) => ({ title, pubYear: '2021', pmid: '1', doi: '10.1000/' + title.length, citedByCount: 0, journalInfo: { journal: { title: 'Test Journal' } }, pubTypeList: { pubType: ['Journal Article'] }, ...x });
+const epmcReply = (list, hitCount = 500) => ({ hitCount, resultList: { result: list } });
+const epmcQuery = () => calls.find(c => c.includes('europepmc'));
+const STEP1 = '<h4>Background</h4>Obesity is common.<h4>Methods</h4>In this double-blind trial, we enrolled 1961 adults with obesity and randomly assigned them to semaglutide or placebo.<h4>Results</h4>Follow-up was complete in most participants. The mean change in body weight was -14.9% with semaglutide and -2.4% with placebo (95% CI, -13.4 to -11.5; P&lt;0.001).<h4>Conclusions</h4>Semaglutide was associated with sustained weight loss. The open-label extension is a limitation. (Funded by Example.)';
+
+test('evidence: relative and closed date ranges become filters, not search words', async () => {
+  const y = new Date().getUTCFullYear();
+  const cases = {
+    'Find peer-reviewed papers on CRISPR gene editing published in the last two years.': [`PUB_YEAR:[${y - 2} TO ${y}]`, 'CRISPR editing'],
+    'CRISPR editing over the past 10 years': [`PUB_YEAR:[${y - 10} TO ${y}]`, 'CRISPR editing'],
+    'Studies published between 2019 and 2022 on COVID fatigue': ['PUB_YEAR:[2019 TO 2022]', 'COVID fatigue'],
+    'COVID fatigue between 2022 and 2019': ['PUB_YEAR:[2019 TO 2022]', 'COVID fatigue'],
+    'COVID fatigue papers from 2021': ['PUB_YEAR:[2021 TO 3000]', 'COVID fatigue'],
+    'COVID fatigue papers published in 2021': ['PUB_YEAR:[2021 TO 2021]', 'COVID fatigue'],
+  };
+  mock(['europepmc', epmcReply([pub('Any paper')])]);
+  for (const [q, [years, query]] of Object.entries(cases)) {
+    const out = await ask('evidence', q);
+    assert.equal(out.data.year_filter, years, q);
+    assert.equal(out.data.query, query, q);
+  }
+});
+
+test('evidence: words about the request are not searched for', async () => {
+  const cases = {
+    'What does the evidence say about vitamin D supplementation for preventing fractures?': 'vitamin D supplementation fractures',
+    'Has ivermectin been shown to work for COVID-19 in randomised trials?': 'ivermectin COVID-19',
+    'Can you find me academic papers about microplastics in blood?': 'microplastics blood',
+    'What are the most cited papers on CAR-T therapy for lymphoma?': 'CAR-T therapy lymphoma',
+  };
+  mock(['europepmc', epmcReply([pub('Any paper')])]);
+  for (const [q, query] of Object.entries(cases)) assert.equal((await ask('evidence', q)).data.query, query, q);
+});
+
+test('evidence: a question that asks for trials and reviews searches for both', async () => {
+  const out = await ask('evidence', 'Randomised trials and systematic reviews of metformin');
+  assert.match(epmcQuery(), /Randomized Controlled Trial.* OR .*Systematic Review/);
+  assert.match(out.answer, /trials and systematic reviews/);
+  assert.match((await ask('evidence', 'Meta-analyses of randomised trials of metformin')).answer, /lists 650 systematic reviews/);
+});
+
+test('evidence: the well-cited paper on the topic comes before a passing mention', async () => {
+  mock([/europepmc.*sort=CITED/, epmcReply([pub('Semaglutide in Adults with Obesity', { citedByCount: 4223 })])],
+    ['europepmc', epmcReply([pub('Trevogrumab for muscle loss', { pubYear: '2026' })])]);
+  const out = await ask('evidence', 'semaglutide for obesity');
+  assert.deepEqual(out.paper_titles, ['Semaglutide in Adults with Obesity', 'Trevogrumab for muscle loss']);
+});
+
+test('evidence: the same paper from both searches is listed once', async () => {
+  mock(['europepmc', epmcReply([pub('Semaglutide in Adults with Obesity')])]);
+  assert.equal((await ask('evidence', 'semaglutide for obesity')).source_count, 1);
+});
+
+test('evidence: the answer quotes the measured result, sample size and limitation from the abstract', async () => {
+  mock(['europepmc', epmcReply([pub('Semaglutide in Adults with Obesity', { abstractText: STEP1, pubTypeList: { pubType: ['Randomized Controlled Trial', 'Journal Article'] } })])]);
+  const out = await ask('evidence', 'semaglutide for obesity');
+  assert.match(out.answer, /randomised trial, 1961 adults/);
+  assert.match(out.answer, /“The mean change in body weight was -14\.9% with semaglutide and -2\.4% with placebo \(95% CI, -13\.4 to -11\.5; P<0\.001\)\.”/);
+  assert.match(out.answer, /“The open-label extension is a limitation\.”/);
+  assert.equal(out.data.papers[0].sample_size, '1961 adults');
+});
+
+test('evidence: an abstract without headings gives its concluding sentence', async () => {
+  mock(['europepmc', epmcReply([pub('Graph networks for molecules', { abstractText: 'Predicting properties is hard. We propose a model. Our results show that it beats earlier models on ten datasets. Code is available online.' })])]);
+  assert.match((await ask('evidence', 'graph networks molecules')).answer, /“Our results show that it beats earlier models on ten datasets\.”/);
+});
+
+test('evidence: a paper without an abstract says so and reports no finding', async () => {
+  mock(['europepmc', epmcReply([pub('Semaglutide in Adults with Obesity')])]);
+  const out = await ask('evidence', 'semaglutide for obesity');
+  assert.match(out.answer, /no abstract/i);
+  assert.equal(out.data.papers[0].finding, null);
+});
+
+test('evidence: a screened count is not reported as the sample size', async () => {
+  mock(['europepmc', epmcReply([pub('Semaglutide in Adults with Obesity', { abstractText: 'Of 5000 patients screened, 529 patients were randomly assigned to treatment.' })])]);
+  assert.equal((await ask('evidence', 'semaglutide for obesity')).data.papers[0].sample_size, '529 patients');
+});
+
+test('evidence: titles and quotes contain no markup', async () => {
+  mock(['europepmc', epmcReply([pub('Effect of &lt;i&gt;APOE4&lt;/i&gt; on <i>white matter</i>', { abstractText: '<h4>Conclusions</h4>H<sub>2</sub>O &amp; <bold>APOE4</bold> matter <xref rid="r1">here</xref> if p<a and b>c.' })])]);
+  const out = await ask('evidence', 'APOE4 white matter');
+  assert.equal(out.paper_titles[0], 'Effect of APOE4 on white matter');
+  assert.match(out.answer, /“H2O & APOE4 matter here if p<a and b>c\.”/);
+});
+
+test('evidence: a retracted paper is named in a warning, listed last and never quoted', async () => {
+  mock(['europepmc', epmcReply([pub('Ivermectin cures COVID-19', { citedByCount: 900, abstractText: '<h4>Conclusions</h4>Ivermectin cures it.', pubTypeList: { pubType: ['Retracted Publication'] } }), pub('Ivermectin for COVID-19: a trial', { doi: '10.1000/b' })])]);
+  const out = await ask('evidence', 'ivermectin COVID-19');
+  assert.equal(out.paper_titles.at(-1), 'Ivermectin cures COVID-19');
+  assert.match(out.answer, /Warning: .*Ivermectin cures COVID-19.* flagged as retracted/);
+  assert.doesNotMatch(out.answer, /Ivermectin cures it/);
+});
+
+test('evidence: correction notices are left out', async () => {
+  mock(['europepmc', epmcReply([pub('Author Correction: Quantum error correction'), pub('Quantum error correction in practice', { doi: '10.1000/c' })])]);
+  assert.deepEqual((await ask('evidence', 'quantum error correction')).paper_titles, ['Quantum error correction in practice']);
+});
+
+test('evidence: a long answer still ends with its caution', async () => {
+  const long = '<h4>Methods</h4>We enrolled 1961 adults.<h4>Results</h4>The change was 5% ' + 'with a long explanation '.repeat(12) + '(P<0.001).<h4>Conclusions</h4>One limitation is ' + 'the long follow-up '.repeat(12) + 'here.';
+  mock(['europepmc', epmcReply(Array.from({ length: 6 }, (_, i) => pub(`Semaglutide in adults with obesity and a rather long descriptive title number ${i}`, { doi: '10.1000/' + i, abstractText: long })))]);
+  const out = await ask('evidence', 'semaglutide for obesity');
+  assert.ok(out.answer.length <= 1800, `${out.answer.length} characters`);
+  assert.match(out.answer, /full papers before relying on them\.$/);
+});
+
+test('evidence: powers of ten survive, and superscript reference numbers are dropped', async () => {
+  mock(['europepmc', epmcReply([pub('Quantum error correction', { abstractText: '<h4>Conclusions</h4>Errors<sup>3-6</sup> occur once every 3 × 10<sup>9</sup> cycles per m<sup>2</sup>.' })])]);
+  assert.match((await ask('evidence', 'quantum error correction')).answer, /“Errors occur once every 3 × 10\^9 cycles per m\^2\.”/);
+});
+
+test('evidence: only a stated weakness is given as a caveat', async () => {
+  const caveat = async sentence => {
+    clearCache();
+    mock(['europepmc', epmcReply([pub('Semaglutide for obesity', { abstractText: `<h4>Results</h4>Weight fell by 5% (P<0.001). ${sentence}<h4>Conclusions</h4>It works.` })])]);
+    return (await ask('evidence', 'semaglutide obesity')).data.papers[0].limitation;
+  };
+  for (const no of ['The effect was similar in subgroups (P-heterogeneity=0.26).', 'Logical performance is limited by rare correlated events.', 'We discuss the challenges and limitations that need to be overcome.', 'The model is efficient when training data is limited.']) assert.equal(await caveat(no), null, no);
+  for (const yes of ['There was substantial heterogeneity between trials.', 'The certainty of evidence was low, a limitation of this review.', 'Larger trials are needed.', 'The evidence is limited by short follow-up.']) assert.equal(await caveat(yes), yes);
+});
+
+test('evidence: a guideline published in two journals is listed once', async () => {
+  mock(['europepmc', epmcReply([pub('2023 Guideline for Atrial Fibrillation', { doi: '10.1000/a' }), pub('2023 guideline for atrial fibrillation.', { doi: '10.1000/b' })])]);
+  assert.equal((await ask('evidence', 'atrial fibrillation')).source_count, 1);
+});
+
+test('evidence: a download notice is not quoted as the key sentence', async () => {
+  mock(['europepmc', epmcReply([pub('Atrial fibrillation guide', { abstractText: 'This guide covers dosing in common clinical situations. Additional information and downloads can be found on a website (www.example.eu). The tool can be accessed at https://example.eu/tool.' })])]);
+  assert.match((await ask('evidence', 'atrial fibrillation')).answer, /“This guide covers dosing in common clinical situations\.”/);
+});
+
+test('evidence: another form of the same word counts as a title match', async () => {
+  mock(['europepmc', epmcReply([pub('Vitamin D status and fractures', { citedByCount: 5 }), pub('Supplemental Vitamin D and Incident Fractures')])]);
+  assert.match((await ask('evidence', 'vitamin D supplementation fractures')).paper_titles[0], /^Supplemental/);
+});
+
+test('evidence: the sample size is the randomised total, and is left out when only one arm is given', async () => {
+  const cases = {
+    'A total of 902 participants received a run-in. After 20 weeks, 803 participants (89.0%; mean age 46 years) who tolerated it were randomized.': '803 participants',
+    'We included 33 studies. 4719 and 4645 participants were randomised to therapy and control.': '33 studies',
+    'A total of 1431 patients underwent randomization.': '1431 patients',
+    'We randomly assigned 529 patients to drug or placebo. A total of 40 patients withdrew.': '529 patients',
+    'Among 120 women with the condition, 60 were treated.': null,
+    'The trial ran from August 2018 to April 2020 in adults without diabetes (N = 611), and participants were randomized 2:1.': null,
+  };
+  for (const [abstractText, size] of Object.entries(cases)) {
+    clearCache();
+    mock(['europepmc', epmcReply([pub('Semaglutide for obesity', { abstractText })])]);
+    assert.equal((await ask('evidence', 'semaglutide obesity')).data.papers[0].sample_size, size, abstractText);
+  }
+});
+
+test('evidence: quotes are promised only when there are some, and the topic is never blank', async () => {
+  const out = await ask('evidence', 'what is the evidence');
+  assert.equal(out.data.source, 'Crossref');
+  assert.doesNotMatch(out.answer, /quoted from|matching ""/);
+});
+
+test('evidence: malformed abstracts cannot stall the server', async () => {
+  const n = 2500;
+  const bad = ['<h4>' + ' '.repeat(n), 'Results' + ' '.repeat(n), '1'.repeat(n), '1,'.repeat(n), 'a'.repeat(n) + '<sup>', '<sup>' + '1 '.repeat(n), '<a' + ' '.repeat(n), 'enrolled 12 ' + 'a-'.repeat(n), '12 patients '.repeat(n / 5)];
+  for (const abstractText of bad) {
+    clearCache();
+    mock(['europepmc', epmcReply([pub('Semaglutide for obesity', { abstractText })])]);
+    const t = performance.now();
+    await ask('evidence', 'semaglutide obesity');
+    assert.ok(performance.now() - t < 300, `${JSON.stringify(abstractText.slice(0, 12))} took ${Math.round(performance.now() - t)} ms`);
+  }
+});
+
 // --- fetch layer ---
 
 test('fetch: a 429 or 503 is retried once', async () => {
