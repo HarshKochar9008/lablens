@@ -14,7 +14,7 @@ Items marked `[FILL]` need the entrant. Keep contact details out of this public 
 - **projectName:** LabLens
 - **githubUrl:** https://github.com/HarshKochar9008/lablens
 - **accessUrl / liveUrl:** https://lablens-51vx.onrender.com (`/health` for status)
-- **demoUrl:** https://cdn.jsdelivr.net/gh/HarshKochar9008/lablens@main/submission/lablens-demo.mp4 (2:45, with captions; the file is `submission/lablens-demo.mp4` in the repository)
+- **demoUrl:** https://cdn.jsdelivr.net/gh/HarshKochar9008/lablens@main/submission/lablens-demo.mp4 (2:07, with captions; the file is `submission/lablens-demo.mp4` in the repository)
 
 ### publicSummary
 
