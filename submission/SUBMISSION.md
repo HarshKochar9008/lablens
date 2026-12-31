@@ -92,4 +92,19 @@ Leave blank unless there is use by other groups. Our own requests are not indepe
 - [x] Demo recorded and linked
 - [x] Hosting and model costs filled in
 - [x] Evidence files pushed, so the links work
-- [ ] All eight miners included in the entry
+- [x] Fresh pre-deadline check 2026-12-31: 8/8 miners live+routable, 163/163 tests, 32/32 smoke, 0 errors (`evidence/final_check_2026-12-31.md`)
+- [x] Scorecard-optimised body drafted (`submission/submission.json`) and signed-API submit script ready (`scripts/submit-hackathon.js`)
+- [ ] **FILE THE ENTRY** before 1 Jan 2027 23:59 UTC — website form at anjoman.ai/dashboard/submit, OR `node scripts/submit-hackathon.js --send` (dry-run first). All eight pairs are inventoried in `details.pairs`.
+- [ ] Confirm it landed: `node scripts/submit-hackathon.js --list` (or "My submissions" on the site)
+
+### How to file from the terminal
+
+```bash
+# set in your shell only — never commit:
+export HACKATHON_PRIVATE_KEY=0x...        # the wallet that REGISTERED the miners
+export HACKATHON_CONTACT_NAME="..."
+export HACKATHON_CONTACT_EMAIL="..."
+export HACKATHON_DISCORD="..."
+node scripts/submit-hackathon.js          # dry run: review the exact message + body
+node scripts/submit-hackathon.js --send   # actually submit (Item defaults to 6476 lablens-trials)
+```
